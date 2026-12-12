@@ -73,6 +73,10 @@ private:
     bool perfCombo_ = false;
 #ifdef __vita__
     bool selectChord_ = false;
+    SDL_JoystickID padId_ = 0;
+    bool buttons_[SDL_GAMEPAD_BUTTON_COUNT] = {};
+    Sint16 axes_[SDL_GAMEPAD_AXIS_COUNT] = {};
+    void readPad();
 #endif
     bool previous_[SDL_GAMEPAD_BUTTON_COUNT] = {};
     // Snap mode state. Minus tapped toggles the mode, held shows the card.

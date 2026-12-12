@@ -42,10 +42,6 @@ SDL_GamepadButton labelled(SDL_Gamepad* pad, SDL_GamepadButtonLabel a, SDL_Gamep
 }
 #endif
 
-float rawAxis(SDL_Gamepad* pad, SDL_GamepadAxis which) {
-    return float(SDL_GetGamepadAxis(pad, which)) / 32767.f;
-}
-
 bool covers(const Rect& r, float x, float y) {
     return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 }
@@ -66,8 +62,7 @@ const Rect* under(const std::vector<Rect>& targets, float x, float y) {
     return found;
 }
 
-float axis(SDL_Gamepad* pad, SDL_GamepadAxis which) {
-    const float value = float(SDL_GetGamepadAxis(pad, which)) / 32767.f;
+float axis(float value) {
     if (std::abs(value) < deadZone) {
         return 0;
     }
@@ -106,11 +101,43 @@ void GamepadCursor::open(SDL_JoystickID id) {
     pad_ = SDL_OpenGamepad(id);
     if (pad_ != nullptr) {
         logging::info("gamepad", "using {}", SDL_GetGamepadName(pad_));
+#ifdef __vita__
+        padId_ = id;
+        readPad();
+#endif
         std::fill(std::begin(previous_), std::end(previous_), true);
     }
 }
 
+#ifdef __vita__
+// Polling every binding individually takes about 1 ms/frame on Vita. Seed
+// the state on open/resume, then consume SDL's mapped changes until the next poll.
+void GamepadCursor::readPad() {
+    for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; ++i) {
+        buttons_[i] = SDL_GetGamepadButton(pad_, SDL_GamepadButton(i));
+    }
+    for (int i = 0; i < SDL_GAMEPAD_AXIS_COUNT; ++i) {
+        axes_[i] = SDL_GetGamepadAxis(pad_, SDL_GamepadAxis(i));
+    }
+}
+#endif
+
 void GamepadCursor::handleEvent(const SDL_Event& event, float logicalX, float logicalY) {
+#ifdef __vita__
+    if (pad_) {
+        if ((event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+             event.type == SDL_EVENT_GAMEPAD_BUTTON_UP) &&
+            event.gbutton.which == padId_ && event.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
+            buttons_[event.gbutton.button] = event.gbutton.down;
+        } else if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && event.gaxis.which == padId_ &&
+                   event.gaxis.axis < SDL_GAMEPAD_AXIS_COUNT) {
+            axes_[event.gaxis.axis] = event.gaxis.value;
+        } else if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
+                   event.type == SDL_EVENT_GAMEPAD_REMAPPED) {
+            readPad();
+        }
+    }
+#endif
     if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
         open(event.gdevice.which);
     } else if (event.type == SDL_EVENT_GAMEPAD_REMOVED && pad_ != nullptr &&
@@ -270,15 +297,21 @@ std::vector<GamepadAction> GamepadCursor::update(double seconds) {
     // it at a quarter speed for precise targeting. Snap mode: the left stick
     // jumps between boxes and the right stick moves a free cursor at half
     // speed, for beam aiming. ZR (right trigger) speeds the cursor up.
-    const float boost =
-        SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000 ? cursorBoost : 1.f;
-    float dx = axis(pad_, SDL_GAMEPAD_AXIS_RIGHTX) / 4;
-    float dy = axis(pad_, SDL_GAMEPAD_AXIS_RIGHTY) / 4;
+    const auto readAxis = [&](SDL_GamepadAxis which) {
+#ifdef __vita__
+        return axes_[which];
+#else
+        return SDL_GetGamepadAxis(pad_, which);
+#endif
+    };
+    const float boost = readAxis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000 ? cursorBoost : 1.f;
+    float dx = axis(readAxis(SDL_GAMEPAD_AXIS_RIGHTX) / 32767.f) / 4;
+    float dy = axis(readAxis(SDL_GAMEPAD_AXIS_RIGHTY) / 32767.f) / 4;
+    const float sx = readAxis(SDL_GAMEPAD_AXIS_LEFTX) / 32767.f;
+    const float sy = readAxis(SDL_GAMEPAD_AXIS_LEFTY) / 32767.f;
     if (snap_) {
         dx *= 2;
         dy *= 2;
-        const float sx = rawAxis(pad_, SDL_GAMEPAD_AXIS_LEFTX);
-        const float sy = rawAxis(pad_, SDL_GAMEPAD_AXIS_LEFTY);
         if (std::hypot(sx, sy) > snapPush) {
             repeatLeft_ -= seconds;
             if (!stickHeld_ || repeatLeft_ <= 0) {
@@ -290,8 +323,8 @@ std::vector<GamepadAction> GamepadCursor::update(double seconds) {
             stickHeld_ = false;
         }
     } else {
-        dx += axis(pad_, SDL_GAMEPAD_AXIS_LEFTX);
-        dy += axis(pad_, SDL_GAMEPAD_AXIS_LEFTY);
+        dx += axis(sx);
+        dy += axis(sy);
     }
     if (dx != 0 || dy != 0) {
         // A late frame must not throw the cursor: cap the step at 1/30 s.
@@ -303,9 +336,13 @@ std::vector<GamepadAction> GamepadCursor::update(double seconds) {
     }
 
     bool current[SDL_GAMEPAD_BUTTON_COUNT] = {};
+#ifndef __vita__
     for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {
         current[button] = SDL_GetGamepadButton(pad_, SDL_GamepadButton(button));
     }
+#else
+    std::copy(std::begin(buttons_), std::end(buttons_), current);
+#endif
 #ifdef __vita__
     // Select substitutes for the missing triggers and stick clicks. Keep
     // swallowing the original button even if Select is released first.
