@@ -12,6 +12,7 @@
 #include <switch.h>
 #elif defined(__vita__)
 #include <psp2/gxm.h>
+#include <psp2/power.h>
 #endif
 
 namespace ftl {
@@ -68,6 +69,17 @@ Renderer::Renderer(const Archive& a, bool hidden, int w, int h, bool accelerated
         // GLES2 renderer on Mesa.
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
 #elif defined(__vita__)
+        // Request the SDK's performance clocks once at startup. Leave higher
+        // user-selected clocks alone.
+        if (scePowerGetArmClockFrequency() < 444) {
+            scePowerSetArmClockFrequency(444);
+        }
+        if (scePowerGetGpuClockFrequency() < 222) {
+            scePowerSetGpuClockFrequency(222);
+        }
+        if (scePowerGetGpuXbarClockFrequency() < 166) {
+            scePowerSetGpuXbarClockFrequency(166);
+        }
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, "VITA gxm");
         SDL_SetHint(SDL_HINT_VITA_ENABLE_BACK_TOUCH, "0");
 #endif
