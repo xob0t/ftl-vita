@@ -52,6 +52,9 @@ struct Audio::Impl {
         float gain = 1;
         bool looping = false;
         bool failedDecode = false;
+#ifdef __vita__
+        bool queued = false;
+#endif
         std::vector<float> samples;
     };
 
@@ -70,6 +73,12 @@ struct Audio::Impl {
         std::size_t fadeTotal = 0;
         bool managedLoop = false;
         std::uint64_t playedSamples = 0;
+
+        bool finished() const {
+            const auto& sample = *clip->sample;
+            return sample.failedDecode || (fadeTotal && !fadeSamples) ||
+                   (!looping && !sample.samples.empty() && at >= sample.samples.size());
+        }
     };
 
     struct MusicFile {
@@ -141,12 +150,105 @@ struct Audio::Impl {
     // Diagnostic only: the last requested aliases, for automation assertions.
     std::deque<std::string> recentSounds;
 
+#ifdef __vita__
+    // Sample addresses stay stable for the lifetime of the sound registry.
+    // Protect the queue and published PCM with the same lock as the mixer.
+    SDL_Thread* loader = nullptr;
+    SDL_Semaphore* work = nullptr;
+    std::deque<Sample*> pending;
+    std::atomic<bool> stopping = false;
+
+    static int SDLCALL loadSounds(void* userdata) {
+        auto& self = *static_cast<Impl*>(userdata);
+        for (;;) {
+            SDL_WaitSemaphore(self.work);
+            if (self.stopping) {
+                return 0;
+            }
+            Sample* sample;
+            int sampleRate;
+            {
+                StreamLock lock(self.stream);
+                sample = self.pending.front();
+                self.pending.pop_front();
+                sampleRate = self.rate;
+            }
+            self.decodeSample(*sample, sampleRate);
+        }
+    }
+#endif
+
     ~Impl() {
+#ifdef __vita__
+        if (loader) {
+            stopping = true;
+            SDL_SignalSemaphore(work);
+            SDL_WaitThread(loader, nullptr);
+        }
+        if (work) {
+            SDL_DestroySemaphore(work);
+        }
+#endif
         if (stream) {
             SDL_DestroyAudioStream(stream);
         }
         if (initialized) {
             SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        }
+    }
+
+    void decodeSample(Sample& sample, int sampleRate) {
+        try {
+            auto bytes = archive->read(sample.path);
+            SDL_AudioSpec source{};
+            Uint8* raw = nullptr;
+            Uint32 length = 0;
+            const bool wav = sample.path.ends_with(".wav");
+            if (wav) {
+                check(SDL_LoadWAV_IO(
+                    SDL_IOFromConstMem(bytes.data(), bytes.size()), true, &source, &raw, &length));
+            } else {
+                int channels = 0;
+                int rate = 0;
+                short* decoded = nullptr;
+                const int samples = stb_vorbis_decode_memory(
+                    bytes.data(), int(bytes.size()), &channels, &rate, &decoded);
+                std::unique_ptr<short, decltype(&std::free)> decodedOwner(decoded, std::free);
+                if (samples <= 0 || channels < 1 || channels > 2) {
+                    throw std::runtime_error("cannot_decode_sound: " + sample.path);
+                }
+                source = {SDL_AUDIO_S16, channels, rate};
+                raw = reinterpret_cast<Uint8*>(decodedOwner.release());
+                length = Uint32(samples * channels * int(sizeof(short)));
+            }
+            auto release = [wav](Uint8* data) {
+                if (wav) {
+                    SDL_free(data);
+                } else {
+                    std::free(data);
+                }
+            };
+            std::unique_ptr<Uint8, decltype(release)> owned(raw, release);
+            SDL_AudioSpec target{SDL_AUDIO_F32, 2, sampleRate};
+            Uint8* converted = nullptr;
+            int convertedLength = 0;
+            check(SDL_ConvertAudioSamples(
+                &source, raw, int(length), &target, &converted, &convertedLength));
+            std::unique_ptr<Uint8, decltype(&SDL_free)> pcm(converted, SDL_free);
+            if (convertedLength <= 0 || convertedLength % (2 * int(sizeof(float)))) {
+                throw std::runtime_error("empty_or_invalid_sound: " + sample.path);
+            }
+            std::vector<float> samples(convertedLength / int(sizeof(float)));
+            std::memcpy(samples.data(), converted, convertedLength);
+            StreamLock lock(stream);
+            sample.samples = std::move(samples);
+        } catch (const std::exception& error) {
+            // AddSoundFile5abed0 logs a failed sample load and returns.
+            {
+                StreamLock lock(stream);
+                sample.failedDecode = true;
+            }
+            logging::warning("audio", "could not load sound {}: {}", sample.path, error.what());
         }
     }
 
@@ -305,6 +407,9 @@ struct Audio::Impl {
                         continue;
                     }
                     const auto& samples = voice.clip->sample->samples;
+                    if (samples.empty()) {
+                        continue;
+                    }
                     if (voice.looping && voice.at == samples.size()) {
                         voice.at = 0;
                         ++self.soundLoopWraps;
@@ -322,10 +427,7 @@ struct Audio::Impl {
                 }
                 buffer[i] = std::clamp(buffer[i] * self.musicGain + effect, -1.f, 1.f);
             }
-            std::erase_if(self.voices, [](const Voice& voice) {
-                return (voice.fadeTotal && !voice.fadeSamples) ||
-                       (!voice.looping && voice.at >= voice.clip->sample->samples.size());
-            });
+            std::erase_if(self.voices, [](const Voice& voice) { return voice.finished(); });
             if (!SDL_PutAudioStreamData(stream, buffer.data(), got * 2 * int(sizeof(float)))) {
                 self.failed = true;
                 return;
@@ -405,6 +507,12 @@ Audio::Audio(const Archive& archive, bool enabled, float musicVolume, float soun
         a.playlist = {"title"};
         a.switchTracks();
         check(SDL_ResumeAudioStreamDevice(a.stream));
+#ifdef __vita__
+        a.work = SDL_CreateSemaphore(0);
+        if (a.work) {
+            a.loader = SDL_CreateThread(Impl::loadSounds, "ftl-effects", &a);
+        }
+#endif
     } catch (const std::exception& error) {
         // CApp::OnExecute403700 continues after SoundControl::OnInit5ab870
         // fails. Preserve the game and expose the unavailable audio backend.
@@ -589,66 +697,26 @@ void Audio::sound(const std::string& alias, bool looping, float volume) {
     }
     auto& clip = it->second;
     auto& sample = *clip.sample;
+#ifdef __vita__
+    const bool synchronous = !a.loader;
+#else
+    constexpr bool synchronous = true;
+#endif
+    if (synchronous && !sample.failedDecode && sample.samples.empty()) {
+        a.decodeSample(sample, a.rate);
+    }
+    StreamLock lock(a.stream);
     if (sample.failedDecode) {
         return;
     }
-    if (sample.samples.empty()) {
-        try {
-            auto bytes = a.archive->read(sample.path);
-            SDL_AudioSpec source{};
-            Uint8* raw = nullptr;
-            Uint32 length = 0;
-            const bool wav = sample.path.ends_with(".wav");
-            if (wav) {
-                check(SDL_LoadWAV_IO(
-                    SDL_IOFromConstMem(bytes.data(), bytes.size()), true, &source, &raw, &length));
-            } else {
-                int channels = 0;
-                int rate = 0;
-                short* decoded = nullptr;
-                const int samples = stb_vorbis_decode_memory(
-                    bytes.data(), int(bytes.size()), &channels, &rate, &decoded);
-                std::unique_ptr<short, decltype(&std::free)> decodedOwner(decoded, std::free);
-                if (samples <= 0 || channels < 1 || channels > 2) {
-                    throw std::runtime_error("cannot_decode_sound: " + sample.path);
-                }
-                source = {SDL_AUDIO_S16, channels, rate};
-                raw = reinterpret_cast<Uint8*>(decodedOwner.release());
-                length = Uint32(samples * channels * int(sizeof(short)));
-            }
-            auto release = [wav](Uint8* data) {
-                if (wav) {
-                    SDL_free(data);
-                } else {
-                    std::free(data);
-                }
-            };
-            std::unique_ptr<Uint8, decltype(release)> owned(raw, release);
-            SDL_AudioSpec target{SDL_AUDIO_F32, 2, a.rate};
-            Uint8* converted = nullptr;
-            int convertedLength = 0;
-            check(SDL_ConvertAudioSamples(
-                &source, raw, int(length), &target, &converted, &convertedLength));
-            std::unique_ptr<Uint8, decltype(&SDL_free)> pcm(converted, SDL_free);
-            if (convertedLength <= 0 || convertedLength % (2 * int(sizeof(float)))) {
-                throw std::runtime_error("empty_or_invalid_sound: " + sample.path);
-            }
-            std::vector<float> samples(convertedLength / int(sizeof(float)));
-            std::memcpy(samples.data(), converted, convertedLength);
-            StreamLock lock(a.stream);
-            sample.samples = std::move(samples);
-        } catch (const std::exception& error) {
-            // AddSoundFile5abed0 logs a failed sample load and returns.
-            sample.failedDecode = true;
-            logging::warning("audio", "could not load sound {}: {}", sample.path, error.what());
-            return;
-        }
+#ifdef __vita__
+    if (sample.samples.empty() && !sample.queued) {
+        sample.queued = true;
+        a.pending.push_back(&sample);
+        SDL_SignalSemaphore(a.work);
     }
-    StreamLock lock(a.stream);
-    std::erase_if(a.voices, [](const Impl::Voice& voice) {
-        return (voice.fadeTotal && !voice.fadeSamples) ||
-               (!voice.looping && voice.at >= voice.clip->sample->samples.size());
-    });
+#endif
+    std::erase_if(a.voices, [](const Impl::Voice& voice) { return voice.finished(); });
     Impl::Voice* longest = nullptr;
     int channels = 0;
     for (auto& voice : a.voices) {
