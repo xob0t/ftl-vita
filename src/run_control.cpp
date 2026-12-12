@@ -3339,6 +3339,44 @@ void Run::diagnosticFixture(const std::string& name, const nlohmann::json& value
             catalog_.setUsedCrewNames(crewNameHistory_);
             throw;
         }
+    } else if (name == "combat_flagship") {
+        const int stage = values.at("stage").get<int>();
+        if (stage < 1 || stage > 3 || ship_.id != "PLAYER_SHIP_HARD" ||
+            crew_.size() != 3 || ship_.weapons.size() != 2) {
+            throw std::runtime_error("flagship_fixture_requires_fresh_kestrel");
+        }
+        diagnosticFixture("campaign_final", {{"difficulty", 2}, {"advanced", true}});
+        event_ = false;
+        // Start each phase with the surviving rooms' original crew. Use the
+        // campaign path so the boss AI and power surges run normally.
+        for (int phase = 1; phase <= stage; ++phase) {
+            campaign_.nextStage = phase;
+            startBossStage();
+        }
+        devCommand({{"op", "reactor"}, {"level", 25}});
+        for (auto [id, level] : {std::pair{0, 8}, {1, 5}, {3, 8}, {7, 2}}) {
+            devCommand({{"op", "system"}, {"system", id}, {"level", level}});
+        }
+        for (int roomId : {2, 3, 5, 8, 13}) {
+            devCommand({{"op", "crew"}, {"species", "human"}, {"room", roomId},
+                        {"name", "Crew " + std::to_string(crew_.size() + 1)}});
+        }
+        for (int id : {0, 1}) {
+            while (power(id, true)) {
+            }
+        }
+        shieldBubbles_ = system(0)->power / 2;
+        missiles_ = 25;
+        devCommand({{"op", "grant"}, {"item", "LASER_BURST_3"}});
+        devCommand({{"op", "grant"}, {"item", "LASER_BURST_2"}});
+        setAutofire(true);
+        for (int slot = 0; slot < 4; ++slot) {
+            if (!weaponPower_[slot] && !weaponPower(slot, true)) {
+                throw std::runtime_error("flagship_fixture_insufficient_power");
+            }
+            selectWeapon(slot);
+            targetWeapon(enemy_.ship.rooms.at(slot + 2).id);
+        }
     } else if (name == "combat_snapshot") {
         loadCombatSnapshot(values);
     } else if (name == "combat_reference") {
