@@ -267,7 +267,8 @@ void Run::rebaseVoyageCrewReferences(int previousEnemyCount, int newEnemyCount) 
 std::vector<CombatDrone*> Run::physicalCrewDrones(int owner) {
     std::vector<CombatDrone*> result;
     const auto append = [&](CombatDrone& drone) {
-        if (drone.blueprint.empty()) {
+        // Flagship surge drones are exclusively space combat drones.
+        if (drone.bossSurge || drone.blueprint.empty()) {
             return;
         }
         const auto& type = catalog_.equipment(drone.blueprint).type;
@@ -303,7 +304,7 @@ std::vector<CombatDrone*> Run::physicalCrewDrones(int owner) {
 std::vector<const CombatDrone*> Run::physicalCrewDrones(int owner) const {
     std::vector<const CombatDrone*> result;
     const auto append = [&](const CombatDrone& drone) {
-        if (drone.blueprint.empty()) {
+        if (drone.bossSurge || drone.blueprint.empty()) {
             return;
         }
         const auto& type = catalog_.equipment(drone.blueprint).type;

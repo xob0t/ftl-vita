@@ -247,6 +247,9 @@ const RunCrew* Run::crewOperator(int id, bool enemy) const {
 }
 
 void Run::updateManning(int owner) {
+    // The drone roster is constant across the system pass. Build it once
+    // instead of looking up and sorting both ships' drones for every room.
+    const std::array drones{physicalCrewDrones(0), physicalCrewDrones(1)};
     for (const bool enemy : {false, true}) {
         if (owner >= 0 && int(enemy) != owner) {
             continue;
@@ -278,7 +281,7 @@ void Run::updateManning(int owner) {
                 inspect(member, 1, 0, member.room);
             }
             for (int droneOwner : {0, 1}) {
-                for (const auto* drone : physicalCrewDrones(droneOwner)) {
+                for (const auto* drone : drones[droneOwner]) {
                     if (!drone->crewDead && drone->crewPhysicalShip == int(enemy) &&
                         drone->crewRoom == sys.definition.room) {
                         (droneOwner == int(enemy) ? sys.friendlies : sys.occupied) = true;
@@ -2041,7 +2044,6 @@ void Run::advanceTick() {
         advanceSpace();
         advanceCompleteShip(0, jumpTicks_ > 0 || arrivalTicks_ > 0);
         // Factory45e090 snapshots global names/counts and never ticks actors.
-        refreshCrewNames();
         refreshCrewNames();
         if (enemy_.present) {
             const auto cap = [](const RunSystem* sys) {

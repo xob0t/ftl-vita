@@ -373,9 +373,10 @@ void Run::advancePhysicalCrew(int physicalShip) {
     // lifecycle. Adapt native drone bodies to that domain without adding them
     // to the ordinary roster, manning, cloning or teleport lists.
     std::vector<RunCrew> bodies;
-    bodies.reserve(physicalCrewDrones(0).size() + physicalCrewDrones(1).size());
+    const std::array crewDrones{physicalCrewDrones(0), physicalCrewDrones(1)};
+    bodies.reserve(crewDrones[0].size() + crewDrones[1].size());
     const auto addDrones = [&](int owner) {
-        for (auto* physical : physicalCrewDrones(owner)) {
+        for (auto* physical : crewDrones[owner]) {
             auto& drone = *physical;
             const auto& type = catalog_.equipment(drone.blueprint).type;
             if ((type != "BOARDER" && type != "BATTLE" && type != "REPAIR") ||
