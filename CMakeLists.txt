@@ -98,6 +98,16 @@ add_executable(FTLRecomp
 target_include_directories(FTLRecomp SYSTEM PRIVATE third_party)
 target_link_libraries(FTLRecomp PRIVATE SDL3::SDL3-static freetype pugixml ftl_codecs)
 if(VITA)
+  # Optimize the per-tick simulation and draw paths for the Vita CPU.
+  # Keep the large serialization and setup code size-optimized.
+  set_source_files_properties(
+    src/run.cpp src/run_control.cpp src/run_combat.cpp src/run_drones.cpp
+    src/run_advanced.cpp src/run_crew_ai.cpp src/run_render.cpp
+    src/run_combat_render.cpp src/ship_render.cpp src/render.cpp src/run_content_combat.cpp
+    PROPERTIES COMPILE_OPTIONS "-O3;-mtune=cortex-a9")
+  # GCC 15.2 emits an unconditional NEON loop load on empty targeting
+  # vectors in advanceCombatAi during the second Flagship phase.
+  set_property(SOURCE src/run_combat.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-tree-vectorize)
   # In the pinned SDL, SDL_render.c owns renderer and texture lifetimes.
   # Only redirect its registry calls, leaving all other SDL users unchanged.
   set_source_files_properties(third_party/SDL3-3.2.26/src/render/SDL_render.c
