@@ -34,6 +34,10 @@ private:
     double shownWorstMs_ = 0;
     double shownUpdateMs_ = 0;
     double shownDrawMs_ = 0;
+#ifdef __vita__
+    double heapMiB_ = 0;
+    double freeMiB_ = -1;
+#endif
     // Wall-clock ages (ms) of recent frames that took over 25 ms.
     double clockMs_ = 0;
     std::deque<double> stutters_;

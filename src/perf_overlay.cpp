@@ -4,6 +4,9 @@
 #include <optional>
 #ifdef __SWITCH__
 #include <switch.h>
+#elif defined(__vita__)
+#include <malloc.h>
+#include <psp2/kernel/sysmem.h>
 #endif
 
 namespace ftl {
@@ -33,6 +36,15 @@ void PerfOverlay::frame(double intervalMs, double updateMs, double drawMs) {
     updateMs_ += updateMs;
     drawMs_ += drawMs;
     if (windowMs_ >= refreshMs) {
+#ifdef __vita__
+        // mallinfo walks the allocator. Sample it at overlay refresh rate.
+        if (visible_) {
+            heapMiB_ = mallinfo().uordblks / 1048576.0;
+            SceKernelFreeMemorySizeInfo free{};
+            free.size = sizeof(free);
+            freeMiB_ = sceKernelGetFreeMemorySize(&free) == 0 ? free.size_user / 1048576.0 : -1;
+        }
+#endif
         fps_ = frames_ * 1000 / windowMs_;
         averageMs_ = windowMs_ / frames_;
         shownWorstMs_ = worstMs_;
@@ -57,6 +69,11 @@ void PerfOverlay::draw(Renderer& renderer) const {
     if (R_SUCCEEDED(svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)) &&
         R_SUCCEEDED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0))) {
         memory += format("   RAM %.0f / %.0f MB", used / 1048576.0, total / 1048576.0);
+    }
+#elif defined(__vita__)
+    memory += format("   Heap %.0f MB", heapMiB_);
+    if (freeMiB_ >= 0) {
+        memory += format("   Free RAM %.0f MB", freeMiB_);
     }
 #endif
     const std::string lines[] = {
