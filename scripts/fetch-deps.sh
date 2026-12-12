@@ -15,7 +15,7 @@ STB_COMMIT=003501f6d7a8668ce8b6d875e34dd97ad0d5d5b5
 fetch() { curl -fsSL --retry 3 -o "$2" "$1"; }
 
 if [ ! -d "SDL3-$SDL3_VERSION" ]; then
-    echo "== SDL $SDL3_VERSION (PC build only)"
+    echo "== SDL $SDL3_VERSION (desktop and Vita)"
     curl -fsSL --retry 3 "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-$SDL3_VERSION.tar.gz" | tar xz
 fi
 if [ ! -d "freetype-$FREETYPE_TAG" ]; then
