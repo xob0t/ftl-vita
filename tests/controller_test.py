@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+"""Deterministic gamepad navigation tests.
+
+Drives the desktop build through --automation-json with a virtual
+PlayStation pad: the same Controller the consoles use, fed synthetic button
+and stick states one 1/60 s frame at a time. No native SDK or real pad is
+needed. Every test starts its own hidden, muted process.
+
+    python tests/controller_test.py --data PATH/TO/ftl.dat
+    python tests/controller_test.py --data ... -k store -v
+    python tests/controller_test.py --data ... --shots build/padtest/shots
+
+--exe defaults to build/Debug/FTLRecomp.exe (build/Release, then the
+FTL_EXE environment variable are tried too); --data defaults to FTL_DATA.
+--shots saves a BMP of each audited screen with the controller overlay.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FRAME = 1 / 60
+
+
+class Failure(AssertionError):
+    pass
+
+
+def check(condition, message):
+    if not condition:
+        raise Failure(message)
+
+
+class Game:
+    def __init__(self, exe, data, fixture="fresh", shots=None, name="test"):
+        self.process = subprocess.Popen(
+            [str(exe), "--automation-json", "--hidden", "--mute", "--data", str(data),
+             "--fixture", fixture],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8")
+        ready = json.loads(self.process.stdout.readline())
+        check(ready.get("ok"), f"startup failed: {ready}")
+        self.id = 0
+        self.shots = shots
+        self.name = name
+        self.last = None
+
+    def close(self):
+        if self.process.poll() is None:
+            try:
+                self.cmd("quit")
+            except Exception:
+                pass
+            try:
+                self.process.wait(5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+
+    def cmd(self, command, **query):
+        self.id += 1
+        query.update(schema_version=2, id=self.id, command=command)
+        self.process.stdin.write(json.dumps(query) + "\n")
+        self.process.stdin.flush()
+        line = self.process.stdout.readline()
+        check(line, f"no reply to {command} (process exited)")
+        reply = json.loads(line)
+        if not reply.get("ok"):
+            raise Failure(f"{command} {query} failed: {reply.get('error')}")
+        return reply["result"]
+
+    # Pad helpers. Each frame runs the controller once; `advance` also
+    # advances the game clock by the same frame.
+    def pad(self, frames=1, **query):
+        self.last = self.cmd("pad", frames=frames, seconds=FRAME, **query)
+        return self.last
+
+    def wait(self, seconds=0.5):
+        return self.pad(frames=max(1, round(seconds / FRAME)))
+
+    def tap(self, button, settle=1):
+        self.pad(frames=settle, tap=button)
+        return self.last
+
+    def hold(self, buttons, frames=1):
+        return self.pad(frames=frames, buttons={b: True for b in buttons})
+
+    def release(self, buttons, frames=1):
+        return self.pad(frames=frames, buttons={b: False for b in buttons})
+
+    @property
+    def ctl(self):
+        return self.last["controller"] if self.last else self.cmd("controller")
+
+    def controller(self):
+        return self.cmd("controller")
+
+    def focus(self):
+        return self.controller()["focus"]
+
+    def screen(self):
+        # The screen as it is now; the controller's own key updates on the
+        # next frame.
+        return self.navigation()["key"]
+
+    def state(self):
+        return self.cmd("state")
+
+    def navigation(self):
+        return self.cmd("navigation")
+
+    def audit(self, label=None):
+        result = self.cmd("nav_audit")
+        check(not result["unreachable"],
+              f"{result['key']}: unreachable {result['unreachable']}")
+        check(not result["duplicates"], f"{result['key']}: duplicate ids {result['duplicates']}")
+        check(not result["offscreen"], f"{result['key']}: off-screen {result['offscreen']}")
+        if self.shots:
+            self.wait(0.05)
+            name = f"{self.name}-{(label or result['key']).replace(':', '_')}.bmp"
+            self.cmd("capture", path=str(Path(self.shots) / name), controller_overlay=True)
+        return result
+
+    def go(self, target, limit=60, button_of=None):
+        """Moves the focus to `target` with directional taps only: the
+        shortest path through the screen's own neighbour graph, else toward
+        it step by step. In flight the left stick stands in for the D-pad."""
+        flight = self.navigation()["flight"]
+        press = (lambda b: self.stick(b)) if flight else (lambda b: self.tap(b))
+        audit = self.cmd("nav_audit")
+        edges = audit["edges"]
+        start = self.focus()
+        if self.controller()["carrying"]:
+            # Only drop targets take the focus while carrying, which the
+            # audit graph does not model: walk toward the target instead.
+            flags = {i["id"]: i["flags"] for i in self.navigation()["items"]}
+            check("drop_target" in flags.get(target, []), f"{target} is not a drop target")
+            edges = {}
+        if start in edges and target in edges:
+            paths = {start: []}
+            queue = [start]
+            for node in queue:
+                for direction, nxt in edges[node].items():
+                    if nxt and nxt not in paths:
+                        paths[nxt] = paths[node] + [direction]
+                        queue.append(nxt)
+            if target in paths:
+                for direction in paths[target]:
+                    press(direction)
+                check(self.focus() == target, f"path to {target} ended at {self.focus()}")
+                return
+        for _ in range(limit):
+            ctl = self.controller()
+            if ctl["focus"] == target:
+                return
+            items = {i["id"]: i["rect"] for i in self.navigation()["items"]}
+            check(target in items, f"{target} not on {ctl['screen']} ({sorted(items)})")
+            check(ctl["focus"] in items, f"focus {ctl['focus']} not on {ctl['screen']}")
+            a, b = items[ctl["focus"]], items[target]
+            ax, ay = a[0] + a[2] / 2, a[1] + a[3] / 2
+            bx, by = b[0] + b[2] / 2, b[1] + b[3] / 2
+            dx, dy = bx - ax, by - ay
+            # Prefer the axis on which the target does not overlap.
+            overlap_x = a[0] < b[0] + b[2] and b[0] < a[0] + a[2]
+            overlap_y = a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+            vertical = abs(dy) > abs(dx) if overlap_x == overlap_y else overlap_x
+            button = ("down" if dy > 0 else "up") if vertical else ("right" if dx > 0 else "left")
+            before = ctl["focus"]
+            press(button)
+            if self.focus() == before:
+                # Blocked on that axis: try the other one.
+                other = ("right" if dx > 0 else "left") if vertical else ("down" if dy > 0 else "up")
+                press(other)
+                check(self.focus() != before, f"stuck at {before} going to {target}")
+        raise Failure(f"could not reach {target}")
+
+    def stick(self, direction):
+        x, y = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}[direction]
+        self.pad(frames=1, left_stick=[x, y])
+        return self.pad(frames=1, left_stick=[0, 0])
+
+    def press(self, target):
+        """Focus `target` and press Cross once the dialog accepts input."""
+        self.go(target)
+        self.wait(0.35)
+        return self.tap("cross", settle=2)
+
+
+# ---------------------------------------------------------------- helpers
+
+def charge_ftl(game):
+    for _ in range(120):
+        if game.state()["ftl_ready"]:
+            return
+        game.cmd("advance_time", seconds=[0.25] * 4, render=False)
+    raise Failure("FTL drive never charged")
+
+
+def start_run(game):
+    """From the hangar fixture: launch with Cross, choose the opening event."""
+    game.wait(0.3)
+    check(game.focus() == "start", f"hangar focus {game.focus()}")
+    game.tap("cross", settle=2)
+    check(game.screen().startswith("run:event:"), f"launch reached {game.screen()}")
+    game.wait(0.35)
+    game.tap("cross", settle=2)
+    check(game.screen().startswith("run:flight"), f"event left {game.screen()}")
+
+
+def panel(game):
+    return game.state()["voyage"]["panel"]
+
+
+# ------------------------------------------------------------------ tests
+
+def test_title_focus_and_no_wrap(game):
+    game.wait(0.2)
+    check(game.screen() == "menu:main", game.screen())
+    check(game.focus() == "new_game", f"initial {game.focus()} (no save: New Game)")
+    game.audit()
+    game.tap("down")
+    game.tap("down")
+    check(game.focus() == "stats", game.focus())
+    for _ in range(4):
+        game.tap("up")
+    check(game.focus() == "new_game", f"top clamps, got {game.focus()}")
+    # Circle never quits from the title screen.
+    game.tap("circle", settle=3)
+    check(game.screen() == "menu:main" and not game.state()["quitting"], "circle left the title")
+    # Left stick navigates like the D-pad, with repeat while held.
+    game.pad(frames=40, left_stick=[0, 1])
+    game.pad(frames=1, left_stick=[0, 0])
+    check(game.focus() in ("options", "credits", "quit"), f"stick repeat reached {game.focus()}")
+
+
+def test_continue_is_default_with_save(game):
+    game.wait(0.2)
+    check(game.focus() == "continue", game.focus())
+
+
+def test_new_game_confirmation_starts_on_cancel(game):
+    game.wait(0.2)
+    game.press("new_game")
+    check(game.screen() == "menu:new_game_confirmation", game.screen())
+    check(game.focus() == "cancel", f"destructive dialog focused {game.focus()}")
+    game.audit()
+    game.tap("cross", settle=2)  # inside the confirm delay: ignored
+    check(game.screen() == "menu:new_game_confirmation", "Cross confirmed a dialog that just opened")
+    game.wait(0.3)
+    game.tap("cross", settle=2)
+    check(game.screen() == "menu:main", game.screen())
+    check(game.state()["continue_available"], "cancel deleted the save")
+    check(game.focus() == "new_game", f"focus not restored: {game.focus()}")
+    game.press("new_game")
+    game.tap("circle", settle=2)
+    check(game.screen() == "menu:main", "circle did not cancel")
+
+
+def test_first_launch_language(game):
+    game.wait(0.2)
+    check(game.screen() == "menu:language", game.screen())
+    check(game.focus() == "language:en", game.focus())
+    game.audit()
+    game.tap("circle", settle=2)
+    check(game.screen() == "menu:language", "circle skipped the first language choice")
+    game.tap("down")
+    check(game.focus() == "language:de", game.focus())
+    game.wait(0.2)
+    game.tap("cross", settle=3)
+    state = game.state()
+    check(state["language"] == "de", f"language {state['language']}")
+    check(game.screen() != "menu:language", "language picker still open")
+
+
+def test_options_columns_sliders_and_restore(game):
+    game.wait(0.2)
+    game.press("options")
+    check(game.screen() == "menu:options", game.screen())
+    check(game.focus() == "option:fullscreen", game.focus())
+    game.audit()
+    game.tap("right")
+    check(game.focus() == "option:event_choice", f"right moves columns: {game.focus()}")
+    game.go("option:sound")
+    sound = game.state()["options"]["sound"]
+    game.tap("left")
+    check(game.focus() == "option:sound", "left on a slider moved focus")
+    after = game.state()["options"]["sound"]
+    check(after < sound, f"left did not lower volume ({sound} -> {after})")
+    game.tap("right")
+    check(abs(game.state()["options"]["sound"] - sound) < 1e-4, "right did not restore volume")
+    game.tap("cross", settle=2)
+    check(abs(game.state()["options"]["sound"] - sound) < 1e-4, "Cross moved the slider")
+    game.go("option:colorblind")
+    colorblind = game.state()["options"]["colorblind"]
+    game.tap("cross", settle=2)
+    check(game.state()["options"]["colorblind"] != colorblind, "Cross did not toggle")
+    game.tap("cross", settle=2)
+    game.tap("circle", settle=2)
+    check(game.screen() == "menu:main", game.screen())
+    check(game.focus() == "options", f"focus not restored to options: {game.focus()}")
+
+
+def test_controls_pages_and_back(game):
+    game.wait(0.2)
+    game.press("options")
+    game.press("option:controls")
+    check(game.screen() == "menu:controls:0", game.screen())
+    game.audit()
+    game.tap("r", settle=2)
+    check(game.screen() == "menu:controls:1", game.screen())
+    game.audit()
+    game.tap("l", settle=2)
+    check(game.screen() == "menu:controls:0", game.screen())
+    game.tap("circle", settle=2)
+    check(game.screen() == "menu:options", game.screen())
+    check(game.focus() == "option:controls", f"focus not restored: {game.focus()}")
+
+
+def test_stats_and_credits(game):
+    game.wait(0.2)
+    game.press("stats")
+    check(game.screen().startswith("menu:stats"), game.screen())
+    game.audit()
+    game.press("stats:ship_best")
+    check(game.screen().startswith("menu:stats:ship"), game.screen())
+    game.audit("stats-ship")
+    game.press("stats_ship_list")
+    check(game.screen().startswith("menu:stats:list"), game.screen())
+    game.audit()
+    game.tap("circle", settle=2)
+    check(game.screen().startswith("menu:stats:ship"), "circle did not close the ship list")
+    game.tap("circle", settle=2)
+    check(game.screen() == "menu:main", game.screen())
+    game.press("credits")
+    check(game.screen() == "menu:credits", game.screen())
+    game.wait(0.3)
+    game.tap("cross", settle=2)
+    check(game.screen() == "menu:main", "Cross did not close the credits")
+    check(game.focus() == "credits", game.focus())
+
+
+def test_hangar_ships_list_and_back(game):
+    game.wait(0.3)
+    check(game.screen() == "hangar:ship", game.screen())
+    check(game.focus() == "start", game.focus())
+    game.audit()
+    family = game.state()["family"]
+    game.tap("r", settle=2)
+    check(game.state()["family"] != family, "R did not change ship")
+    game.tap("l", settle=2)
+    check(game.state()["family"] == family, "L did not go back")
+    game.press("list")
+    check(game.screen().startswith("hangar:list"), game.screen())
+    game.audit()
+    layout = game.state()["list_type"]
+    game.tap("r", settle=2)
+    check(game.state()["list_type"] != layout, "R did not change layout tab")
+    game.tap("circle", settle=2)
+    check(game.screen() == "hangar:ship", "circle did not close the list")
+    check(game.focus() == "list", f"focus not restored: {game.focus()}")
+    game.press("crew:0")
+    check(game.screen() == "hangar:crew", game.screen())
+    game.audit()
+    game.tap("circle", settle=2)
+    check(game.screen() == "hangar:ship", game.screen())
+    game.tap("circle", settle=2)
+    check(game.screen() == "menu:main", f"circle from hangar reached {game.screen()}")
+
+
+def test_launch_never_clicks_the_run(game):
+    game.wait(0.3)
+    # Hold Cross through the launch: the release lands on a new screen and
+    # must not click it.
+    game.hold(["cross"], frames=1)
+    check(game.screen().startswith("run:event:"), game.screen())
+    game.hold(["cross"], frames=30)
+    game.release(["cross"], frames=2)
+    state = game.state()
+    check(state["event_open"], "held Cross confirmed the opening event")
+    check(game.focus() == "choice:0", game.focus())
+    game.audit("event")
+    game.tap("circle", settle=2)
+    check(game.state()["event_open"], "circle dismissed an event")
+    game.wait(0.3)
+    game.tap("cross", settle=2)
+    check(not game.state()["event_open"], "Cross did not choose")
+
+
+def test_flight_hotkeys_and_rooms(game):
+    start_run(game)
+    game.cmd("dev", op="enemy", ship="REBEL_SKINNY")
+    game.wait(0.2)
+    check(game.screen().startswith("run:flight"), game.screen())
+    focus = game.focus()
+    check(focus.startswith("room:"), f"flight starts on {focus}")
+    game.audit("flight")
+    # Power the weapons from the system bar, then arm weapon 1 on the D-pad.
+    game.go("system:3")
+    power = sum(game.state()["weapon_power"])
+    game.tap("cross", settle=2)
+    game.tap("cross", settle=2)
+    check(sum(game.state()["weapon_power"]) > power, "Cross on weapons did not add power")
+    game.tap("up", settle=2)
+    check(game.state()["combat"]["aiming_weapon"] == 0, "D-pad up did not arm weapon 1")
+    check(game.focus() == "system:3", "D-pad moved the focus in flight")
+    game.tap("circle", settle=2)
+    check(game.state()["combat"]["aiming_weapon"] == -1, "circle did not disarm")
+    # Target an enemy room with a weapon armed.
+    game.tap("up", settle=2)
+    game.go("enemy:0")
+    check("Target" in game.controller()["prompts"], game.controller()["prompts"])
+    game.tap("cross", settle=3)
+    weapons = game.state()["combat"]
+    check(weapons["aiming_weapon"] == -1, "targeting left the weapon armed")
+    # Triangle pauses, L selects all crew.
+    paused = game.state()["user_pause"]
+    game.tap("triangle", settle=2)
+    check(game.state()["user_pause"] != paused, "triangle did not toggle pause")
+    game.tap("l", settle=2)
+    check(all(c["selected"] for c in game.state()["crew"]), "L did not select all crew")
+    # Circle on a room moves the selected crew there.
+    game.go("room:" + str(game.state()["crew"][0]["room"]))
+    rooms = [i["id"] for i in game.navigation()["items"] if i["id"].startswith("room:")]
+    target = next(r for r in rooms if r != game.focus())
+    game.go(target)
+    game.tap("circle", settle=2)
+    targets = {c["target_room"] for c in game.state()["crew"]}
+    check(int(target.split(":")[1]) in targets, f"circle did not order crew to {target}")
+    # Cross on a room selects the crew standing in it.
+    room = game.state()["crew"][1]["room"]
+    game.go(f"room:{room}")
+    game.tap("cross", settle=2)
+    selected = [c["room"] for c in game.state()["crew"] if c["selected"]]
+    check(selected and all(r == room for r in selected), f"room select picked {selected}")
+
+
+def test_free_cursor_and_return_to_focus(game):
+    start_run(game)
+    game.wait(0.1)
+    before = game.controller()
+    game.pad(frames=20, right_stick=[1, 0])
+    after = game.pad(frames=1, right_stick=[0, 0])["controller"]
+    check(not after["focus_visible"], "right stick did not switch to the free cursor")
+    check(after["cursor"][0] > before["cursor"][0] + 50, "free cursor did not move")
+    # The D-pad fires weapons in flight; the left stick returns to focus.
+    game.pad(frames=1, left_stick=[0, 1])
+    game.pad(frames=1, left_stick=[0, 0])
+    check(game.controller()["focus_visible"], "left stick did not bring the focus back")
+
+
+def test_map_pause_and_help(game):
+    start_run(game)
+    charge_ftl(game)
+    game.wait(0.2)
+    game.tap("square", settle=2)
+    check(game.state()["map_open"], "square did not open the map")
+    check(game.screen().startswith("run:map"), game.screen())
+    current = game.state()["map"]["current"] if "current" in game.state()["map"] else None
+    check(game.focus().startswith("beacon:"), game.focus())
+    if current is not None:
+        check(game.focus() == f"beacon:{current}", f"map focus {game.focus()}")
+    game.audit("map")
+    game.tap("right")
+    game.tap("circle", settle=2)
+    check(not game.state()["map_open"], "circle did not close the map")
+    game.tap("start", settle=2)
+    check(panel(game) == "pause", f"start opened {panel(game)!r}")
+    check(game.focus() == "pause:continue", game.focus())
+    game.audit("pause")
+    game.press("pause:restart")
+    check(panel(game) == "pause_confirm:restart", panel(game))
+    check(game.focus() == "pause:no", f"destructive confirm focused {game.focus()}")
+    game.audit("pause-confirm")
+    game.tap("circle", settle=2)
+    check(panel(game) == "pause", f"circle left {panel(game)!r}")
+    game.tap("start", settle=2)
+    check(panel(game) == "", "start did not close the pause menu")
+    game.hold(["select"], frames=30)
+    check(game.controller()["help"], "holding Select did not show help")
+    game.release(["select"])
+    check(not game.controller()["help"], "help stayed after release")
+    game.hold(["select"], frames=2)
+    game.tap("l", settle=1)
+    check(not game.controller()["help"], "a chord showed help")
+    game.release(["select"])
+
+
+def test_ship_panels_and_equipment_drag(game):
+    start_run(game)
+    game.wait(0.2)
+    game.tap("r", settle=2)
+    check(panel(game) == "upgrades", f"R opened {panel(game)!r}")
+    check(game.focus().startswith("upgrade:"), game.focus())
+    game.audit("upgrades")
+    game.tap("r", settle=2)
+    check(panel(game) == "crew", panel(game))
+    game.audit("crew")
+    game.tap("r", settle=2)
+    check(panel(game) == "equipment", panel(game))
+    game.audit("equipment")
+    state = game.state()
+    weapons = list(state["equipped_weapons"])
+    check(weapons, "no weapons to move")
+    game.go("slot:weapon:0")
+    game.wait(0.2)
+    game.tap("cross", settle=2)
+    check(game.controller()["carrying"], "Cross did not pick up the weapon")
+    check(game.controller()["prompts"][:1] == ["Drop"], game.controller()["prompts"])
+    game.tap("circle", settle=2)
+    check(not game.controller()["carrying"], "circle did not put it back")
+    check(game.state()["equipped_weapons"] == weapons, "put back changed the weapons")
+    check(panel(game) == "equipment", "put back closed the panel")
+    game.tap("cross", settle=2)
+    game.go("slot:cargo:0")
+    game.tap("cross", settle=2)
+    state = game.state()
+    check(not game.controller()["carrying"], "drop left the item held")
+    check(len(state["equipped_weapons"]) == len(weapons) - 1 or state["equipped_weapons"] != weapons,
+          "drop did not move the weapon")
+    check(state["voyage"]["cargo"], "cargo still empty after the drop")
+    game.tap("circle", settle=2)
+    check(panel(game) == "", "circle did not close the ship panel")
+
+
+def test_upgrade_and_undo(game):
+    start_run(game)
+    game.cmd("dev", op="resources", set={"scrap": 500})
+    game.tap("r", settle=2)
+    game.wait(0.2)
+    focus = game.focus()
+    check(focus.startswith("upgrade:"), focus)
+    scrap = game.state()["scrap"]
+    game.tap("cross", settle=2)
+    check(game.state()["scrap"] < scrap, "Cross did not buy an upgrade")
+    check("Undo" in game.controller()["prompts"], game.controller()["prompts"])
+    game.tap("square", settle=2)
+    check(game.state()["scrap"] == scrap, "square did not undo the upgrade")
+
+
+def test_store_buy_sell(game):
+    start_run(game)
+    game.cmd("dev", op="resources", set={"scrap": 500})
+    game.cmd("dev", op="store")
+    game.wait(0.2)
+    check(game.screen().startswith("run:store:buy"), game.screen())
+    game.audit("store-buy")
+    fuel = game.state()["fuel"]
+    game.wait(0.2)
+    game.go("buy:0")
+    game.tap("cross", settle=2)
+    check(game.state()["fuel"] == fuel + 1, "Cross did not buy fuel")
+    game.tap("r", settle=2)
+    game.wait(0.2)
+    check(game.screen() == "run:store:sell", game.screen())
+    game.audit("store-sell")
+    scrap = game.state()["scrap"]
+    weapons = list(game.state()["equipped_weapons"])
+    game.go("slot:weapon:0")
+    game.tap("cross", settle=2)
+    check(game.controller()["carrying"], "did not pick up")
+    game.go("store:sell_zone")
+    game.tap("cross", settle=2)
+    check(game.state()["scrap"] > scrap, "dropping on the sell zone did not sell")
+    check(len(game.state()["equipped_weapons"]) < len(weapons), "weapon still equipped")
+    game.tap("l", settle=2)
+    check(game.screen().startswith("run:store:buy"), game.screen())
+    game.tap("circle", settle=2)
+    check(panel(game) == "", "circle did not leave the store")
+
+
+TESTS = {name[5:]: fn for name, fn in globals().items() if name.startswith("test_")}
+FIXTURES = {
+    "continue_is_default_with_save": "continue",
+    "new_game_confirmation_starts_on_cancel": "continue",
+    "first_launch_language": "first_launch",
+    "hangar_ships_list_and_back": "hangar_all",
+    "launch_never_clicks_the_run": "hangar",
+    "flight_hotkeys_and_rooms": "hangar",
+    "free_cursor_and_return_to_focus": "hangar",
+    "map_pause_and_help": "hangar",
+    "ship_panels_and_equipment_drag": "hangar",
+    "upgrade_and_undo": "hangar",
+    "store_buy_sell": "hangar",
+}
+
+
+def find_exe(explicit):
+    candidates = [explicit, os.environ.get("FTL_EXE"),
+                  ROOT / "build" / "Debug" / "FTLRecomp.exe",
+                  ROOT / "build" / "Release" / "FTLRecomp.exe",
+                  ROOT / "build" / "Debug" / "FTLRecomp",
+                  ROOT / "build" / "Release" / "FTLRecomp"]
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return Path(candidate)
+    sys.exit("FTLRecomp executable not found; pass --exe")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--exe")
+    parser.add_argument("--data", default=os.environ.get("FTL_DATA"))
+    parser.add_argument("-k", dest="pattern", default="", help="run tests whose name contains this")
+    parser.add_argument("--shots", help="save overlay captures of audited screens here")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    args = parser.parse_args()
+    exe = find_exe(args.exe)
+    if not args.data or not Path(args.data).is_file():
+        sys.exit("ftl.dat not found; pass --data or set FTL_DATA")
+    if args.shots:
+        Path(args.shots).mkdir(parents=True, exist_ok=True)
+    selected = [n for n in TESTS if args.pattern in n]
+    failed = []
+    started = time.time()
+    for name in selected:
+        game = Game(exe, args.data, FIXTURES.get(name, "fresh"), args.shots, name)
+        try:
+            TESTS[name](game)
+            print(f"PASS {name}")
+        except Exception as error:
+            failed.append(name)
+            print(f"FAIL {name}: {error}")
+            if args.verbose:
+                traceback.print_exc()
+        finally:
+            game.close()
+    print(f"{len(selected) - len(failed)}/{len(selected)} passed in {time.time() - started:.1f} s")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
