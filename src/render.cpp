@@ -206,6 +206,9 @@ void Renderer::release() noexcept {
     maskedBackgrounds_.clear();
     maskedStencils_.clear();
     fonts_.clear();
+#ifdef __vita__
+    resolvedImages_.clear();
+#endif
     textures_.clear();
     SDL_DestroyTexture(target_);
     SDL_DestroyRenderer(renderer_);
@@ -456,6 +459,17 @@ Renderer::texture(const unsigned char* pixels, int w, int h, bool keepPixels) {
 }
 
 Texture& Renderer::image(const std::string& name) {
+#ifdef __vita__
+    if (auto it = resolvedImages_.find(name); it != resolvedImages_.end()) {
+        return *it->second;
+    }
+#endif
+    const auto resolved = [&](Texture* texture) -> Texture& {
+#ifdef __vita__
+        resolvedImages_.emplace(name, texture);
+#endif
+        return *texture;
+    };
     const auto load = [&](const std::string& path, bool localizedCandidate) -> Texture* {
         if (auto it = textures_.find(path); it != textures_.end()) {
             return it->second->missingGraphic ? nullptr : it->second.get();
@@ -502,11 +516,11 @@ Texture& Renderer::image(const std::string& name) {
     if (name.starts_with("img/") && !name.starts_with("img/loc-")) {
         const auto localized = "img/loc-" + imageLanguage_ + '/' + name.substr(4);
         if (auto* result = load(localized, true)) {
-            return *result;
+            return resolved(result);
         }
     }
     if (auto* result = load(name, false)) {
-        return *result;
+        return resolved(result);
     }
     if (auto it = textures_.find(name); it != textures_.end()) {
         return *it->second;

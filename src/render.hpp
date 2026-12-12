@@ -109,6 +109,10 @@ class Renderer {
     int fullscreenMode_ = 0;
     bool vsyncAvailable_ = false;
     std::unordered_map<std::string, std::unique_ptr<Texture>> textures_;
+#ifdef __vita__
+    // Non-owning results of the localized lookup for the current language.
+    std::unordered_map<std::string, Texture*> resolvedImages_;
+#endif
     std::unordered_map<std::string, std::string> imageFailures_;
     std::string imageLanguage_ = "en";
     std::unordered_map<std::string, Font> fonts_;
@@ -161,6 +165,11 @@ public:
     }
 
     void imageLanguage(const std::string& value) {
+#ifdef __vita__
+        if (imageLanguage_ != value) {
+            resolvedImages_.clear();
+        }
+#endif
         imageLanguage_ = value;
     }
 
