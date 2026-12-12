@@ -591,14 +591,16 @@ int Run::crewFreeSlot(const RunCrew* self,
             });
         const auto droneReserved = [&](const auto& drones, int owner) {
             return std::ranges::any_of(drones, [&](const CombatDrone& drone) {
-                const auto& type = catalog_.equipment(drone.blueprint).type;
-                if (&drone == movingDrone || drone.crewPhysicalShip < 0 || drone.crewDead ||
-                    (type != "REPAIR" && type != "BATTLE" && type != "BOARDER")) {
+                if (&drone == movingDrone || drone.crewDead) {
                     return false;
                 }
                 const int physicalShip = drone.crewPhysicalShip;
                 if (physicalShip != int(enemy) || int(owner != physicalShip) != side ||
                     drone.targetRoom != destination) {
+                    return false;
+                }
+                const auto& type = catalog_.equipment(drone.blueprint).type;
+                if (type != "REPAIR" && type != "BATTLE" && type != "BOARDER") {
                     return false;
                 }
                 const auto point =

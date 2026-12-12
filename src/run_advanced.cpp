@@ -247,14 +247,16 @@ bool Run::crewHasOpponent(const RunCrew& member, int ship, int owner) const {
                room == currentRoom && opposing != hostile;
     };
     const auto droneOpponent = [&](const auto& drones, int owner) {
+        if ((owner == 1) == hostile) {
+            return false;
+        }
         return std::ranges::any_of(drones, [&](const auto& drone) {
-            const auto& type = catalog_.equipment(drone.blueprint).type;
-            if ((type != "BOARDER" && type != "BATTLE" && type != "REPAIR") ||
+            if (drone.crewPhysicalShip != currentShip || drone.crewRoom != currentRoom ||
                 drone.crewPhysicalShip < 0 || drone.crewDead || drone.health <= 0) {
                 return false;
             }
-            return drone.crewPhysicalShip == currentShip && drone.crewRoom == currentRoom &&
-                   (owner == 1) != hostile;
+            const auto& type = catalog_.equipment(drone.blueprint).type;
+            return type == "BOARDER" || type == "BATTLE" || type == "REPAIR";
         });
     };
     return std::ranges::any_of(crew_,
