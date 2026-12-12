@@ -515,9 +515,17 @@ int main(int argc, char** argv) {
     int height = 720;
     try {
 #ifdef __vita__
-        // The console has no command line. This opt-in test uses the same
-        // non-persistent fixture as --start-combat on desktop.
-        const bool benchmark = std::ifstream("ux0:data/ftl/benchmark").good();
+        // The console has no command line. A marker selects an unpaused,
+        // non-persistent battle, defaulting to desktop's --start-combat.
+        std::ifstream marker("ux0:data/ftl/benchmark");
+        const bool benchmark = marker.good();
+        std::string scenario;
+        if (benchmark) {
+            marker >> std::setw(16) >> scenario;
+            marker.close();
+        }
+        const int flagship = scenario == "flagship1" ? 1 : scenario == "flagship2" ? 2
+                                                        : scenario == "flagship3" ? 3 : 0;
         startCombat = benchmark;
 #endif
         for (int i = 1; i < argc; ++i) {
@@ -655,12 +663,20 @@ int main(int argc, char** argv) {
             menu.persistence((settingsPath.parent_path() / "recomp-run-v1.json").string());
         }
         if (startCombat) {
-            menu.startCombat();
 #ifdef __vita__
+            if (flagship) {
+                menu.fixture("hangar", 0);
+                menu.semantic("start", "click");
+                menu.fixture("combat_flagship", 0, {{"stage", flagship}});
+            } else {
+                menu.startCombat();
+            }
             if (benchmark) {
                 menu.key("Space");
                 menu.keyUp("Space");
             }
+#else
+            menu.startCombat();
 #endif
         }
         auto saveSettings = [&] {
@@ -729,7 +745,7 @@ int main(int argc, char** argv) {
             std::filesystem::remove("ux0:data/ftl/frames.csv");
             samples << "seconds,frames,fps,update_ms,draw_ms,present_ms,worst_ms,over_25ms,active\n";
         }
-        int samplesLeft = benchmark ? 30 : 0;
+        int samplesLeft = flagship ? 60 : benchmark ? 30 : 0;
         double updateTotal = 0, drawTotal = 0, presentTotal = 0, worst = 0;
         unsigned slowFrames = 0;
 #endif
@@ -1052,6 +1068,19 @@ int main(int argc, char** argv) {
                                            sound.at("frames_submitted").get<std::uint64_t>(),
                                            sound.at("sound_events").get<std::uint64_t>(),
                                            sound.at("failed").get<bool>());
+                        if (flagship) {
+                            const auto state = menu.state();
+                            const auto& campaign = state.at("campaign");
+                            ftl::logging::info("benchmark",
+                                               "Flagship phase {}, fighting {}, surge elapsed {} s, "
+                                               "player hull {}, enemy hull {}, game ticks {}",
+                                               campaign.at("stage").dump(),
+                                               campaign.at("fighting").dump(),
+                                               campaign.at("surgeElapsed").dump(),
+                                               state.at("hull").at(0).dump(),
+                                               state.at("combat").at("enemy").at("hull").dump(),
+                                               menu.gameplayTicks());
+                        }
                     }
                 }
 #endif
