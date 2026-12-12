@@ -621,10 +621,12 @@ void Audio::playlist(const std::vector<std::string>& tracks) {
 
 void Audio::combatMusic(bool enabled) {
     auto& a = *impl_;
-    StreamLock lock(a.stream);
+    // Only the game thread changes this flag. Avoid waiting for the mixer
+    // on every frame when neither the flag nor the voice gains need changing.
     if (enabled == a.combatMusic) {
         return;
     }
+    StreamLock lock(a.stream);
     a.combatMusic = enabled;
     if (a.currentMusic < 0) {
         return;
@@ -651,8 +653,8 @@ void Audio::advance(double seconds) {
         throw std::runtime_error("invalid_audio_time");
     }
     auto& a = *impl_;
-    StreamLock lock(a.stream);
     if (a.musicDelay > 0) {
+        StreamLock lock(a.stream);
         a.musicDelay -= seconds;
         if (a.musicDelay <= 0) {
             a.musicDelay = -1;
