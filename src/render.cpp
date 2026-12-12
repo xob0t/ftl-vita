@@ -568,14 +568,16 @@ void Renderer::prefetchImages() {
     // of the first volley. Leave hulls, backgrounds and menus on demand.
     static constexpr std::string_view common[] = {
         "img/effects/explosion", "img/weapons/laser_", "img/weapons/missile_",
-        "img/numbers/", "img/statusui/top_shieldsquare", "img/people/skill_",
+        "img/numbers/", "img/statusui/top_shields", "img/people/skill_",
         "img/icons/arrow.png", "img/combatui/box_hostiles_shield", "img/effects/low_o2_stripes",
         "img/people/health_box", "img/people/anaerobic_base", "img/people/firefight_cloud",
         "img/people/stun_strip", "img/people/green_destination", "img/statusui/top_hull_red",
         "img/statusui/top_evade_oxygen", "img/warnings/health_low", "img/warnings/backglow_warning",
         "img/systemui/button_door", "img/buttons/ftl/ftl_loadingbars_off",
         "img/buttons/ftl/ftl_pilot_off", "img/icons/s_sabatoge", "img/icons/s_fire",
-        "img/icons/locking/", "img/ship/drones/drone_hack_light", "img/weapons/ion_4_shot"};
+        "img/icons/locking/", "img/ship/drones/drone_hack_light", "img/weapons/ion_4_shot",
+        "img/buttons/ftl/ftl_pullout_red", "img/buttons/ftl/ftl_engine_off",
+        "img/buttons/ftl/ftl_base_red", "img/mouse/pointervalid", "img/text_pause"};
     constexpr bool includeShips = false;
     constexpr bool includeRoot = false;
 #else
