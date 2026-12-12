@@ -294,6 +294,12 @@ const Renderer::MaskedStencil& Renderer::maskedStencil(Texture& mask, Rect desti
     // Cache the complement of the original binary stencil as pixel-aligned
     // scanline quads. The GPU restores those pixels from the previous target;
     // no framebuffer readback or custom blend mode is required.
+#ifdef __vita__
+    // Coalesce identical spans across adjacent rows. Most of the enemy
+    // window has straight sides, so this saves thousands of GXM vertices.
+    std::array<int, 1280> spans;
+    spans.fill(-1);
+#endif
     for (int y = 0; y < 720; ++y) {
         int x = 0;
         while (x < 1280) {
@@ -306,6 +312,19 @@ const Renderer::MaskedStencil& Renderer::maskedStencil(Texture& mask, Rect desti
                 ++x;
             }
             const int base = int(stencil.vertices.size());
+#ifdef __vita__
+            const int previous = spans[left];
+            if (previous >= 0 && stencil.vertices[previous + 2].position.x == x &&
+                stencil.vertices[previous + 2].position.y == y) {
+                for (int i : {2, 3}) {
+                    auto& bottom = stencil.vertices[previous + i];
+                    bottom.position.y = float(y + 1);
+                    bottom.tex_coord.y = bottom.position.y / 720.f;
+                }
+                continue;
+            }
+            spans[left] = base;
+#endif
             for (const auto point :
                  std::array<SDL_FPoint, 4>{SDL_FPoint{float(left), float(y)},
                                            SDL_FPoint{float(x), float(y)},
