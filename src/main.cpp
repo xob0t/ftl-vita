@@ -18,6 +18,7 @@
 
 #ifdef __vita__
 #include <fstream>
+#include <malloc.h>
 #include <psp2/io/stat.h>
 extern "C" {
 // Leave space outside newlib for GXM's pools and texture spillover.
@@ -1042,6 +1043,15 @@ int main(int argc, char** argv) {
                     // Keep I/O out of the measured interval.
                     if (--samplesLeft == 0) {
                         std::ofstream("ux0:data/ftl/frames.csv") << samples.str();
+                        const auto sound = audio.state();
+                        ftl::logging::info("benchmark",
+                                           "Textures {:.1f} MiB, heap {:.1f} MiB, audio frames {}, "
+                                           "sound events {}, audio failed {}",
+                                           renderer.textureBytes() / 1048576.,
+                                           mallinfo().uordblks / 1048576.,
+                                           sound.at("frames_submitted").get<std::uint64_t>(),
+                                           sound.at("sound_events").get<std::uint64_t>(),
+                                           sound.at("failed").get<bool>());
                     }
                 }
 #endif
