@@ -48,7 +48,14 @@ Tap Select to toggle between snap selection and free movement, or hold Select fo
 ## Rendering and memory
 
 SDL's GXM renderer draws at 1280×720 and scales the final target linearly to 960×540 with two black rows above and below.
-The game reads artwork on demand, skipping the bulk prefetch of shared graphics and enemy hulls.
+At startup the game requests 444 MHz CPU, 222 MHz GPU and 166 MHz GPU crossbar clocks through VitaSDK. It leaves higher settings alone. These clocks increase battery use.
+The game prefetches common combat effects and indicators. Enemy hulls, backgrounds and menus load on demand.
+The first playback of an effect can be delayed while a worker decodes it. Subsequent plays use cached PCM.
+
+The Vita build caches successful texture and renderer checks on the main thread.
+When updating SDL, verify that all renderer and texture registrations and removals still happen in SDL_render.c.
+The Vita CMake settings redirect registry calls in that file only.
+
 The overlay reports estimated RGBA texture payload, allocated newlib heap and free user RAM outside the heap.
 These figures measure different pools and should not be added together.
 
@@ -58,10 +65,23 @@ In Vita3K the title used about 7 MiB of textures and 27 MiB of heap.
 Starting a run and jumping into an encounter raised these to 37 MiB and 66 MiB.
 The game's overlay measures guest allocations. Vita3K's own memory counter includes the host emulator.
 
+## Hardware benchmark
+
+1. With the game closed, create a file named `ux0:data/ftl/benchmark`. Its contents do not matter.
+2. Launch the game. It starts the unpaused Kestrel versus Rebel encounter with saves and settings persistence disabled.
+3. Wait about 50 seconds from launch for `ux0:data/ftl/frames.csv`. The game buffers 30 samples in memory before writing. It also logs heap, texture usage and audio counters in `FTLRecomp.log`.
+4. Close the game and remove `benchmark` to restore normal startup.
+
+The first two samples include loading and simulation catch-up. Keep these in the report and compare the remaining 28 samples for sustained performance. Check that `active` stays at 1. Leave the overlay off during comparisons.
+
+On a physical Vita at 444/222/166 MHz, the packaged build at `a7a7050` took 2.33 seconds to present the first combat frame. The next sample included a 346 ms catch-up frame.
+The following 28.03 seconds of active combat averaged 59.94 FPS over 1,680 presentations. The longest frame took 20.63 ms, with zero frames above 25 ms.
+At the end of the run the game reported 22.3 MiB of textures and 65.5 MiB of heap. This fixture skips the ordinary first-launch menu and loads a single encounter, so memory use can be higher in a full run.
+
 ### Remaining tests
 
 * Measure a long run across sectors. Loaded images, music tracks and sound samples currently stay cached.
   If memory keeps growing, evict unused enemy hulls and backgrounds between encounters, invalidate cached mask stencils when evicting their source textures, and release music outside the current playlist after its voices finish fading.
 * If texture use still spills into user RAM, downsample large backgrounds first while preserving logical dimensions and full-resolution text and UI.
   Check opaque backgrounds for RGB565 suitability before reducing color precision.
-* Check small crew and weapon labels, frame pacing, audio and suspend/resume on hardware.
+* Check busy late-game encounters, audio timing by ear and suspend/resume on hardware.
