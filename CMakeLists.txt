@@ -114,6 +114,7 @@ if(VITA)
     TARGET_DIRECTORY SDL3-static PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_DEFINITIONS
     "SDL_ObjectValid=FTL_RenderObjectValid;SDL_SetObjectValid=FTL_SetRenderObjectValid")
   target_sources(SDL3-static PRIVATE vita/render_objects.c)
+  target_sources(FTLRecomp PRIVATE vita/small_alloc.cpp)
   target_compile_options(FTLRecomp PRIVATE -ffunction-sections -fdata-sections -Wno-psabi)
   # vita-elf-create reads this symbol after the linker has discarded unused sections.
   target_link_options(FTLRecomp PRIVATE -Wl,--gc-sections,-u,sceUserMainThreadStackSize)
