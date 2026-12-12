@@ -1,5 +1,7 @@
 # FTLRecomp-NX
 
+For the experimental native **PS Vita** port, see the [VPK build and controls](vita/README.md).
+
 **FTL: Faster Than Light, running natively on the Nintendo Switch as homebrew.**
 
 This is a Switch port of [FTL-Recompiled](https://github.com/EchoEclipseWolf/FTL-Recompiled), an open C++ reimplementation of FTL 1.6.9 by EchoEclipseWolf. It runs from hbmenu on Atmosphère, at the game's native 1280x720, with full controller and touch screen support.
