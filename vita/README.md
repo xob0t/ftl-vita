@@ -67,16 +67,32 @@ The game's overlay measures guest allocations. Vita3K's own memory counter inclu
 
 ## Hardware benchmark
 
-1. With the game closed, create a file named `ux0:data/ftl/benchmark`. Its contents do not matter.
-2. Launch the game. It starts the unpaused Kestrel versus Rebel encounter with saves and settings persistence disabled.
-3. Wait about 50 seconds from launch for `ux0:data/ftl/frames.csv`. The game buffers 30 samples in memory before writing. It also logs heap, texture usage and audio counters in `FTLRecomp.log`.
+1. With the game closed, create a text file named `ux0:data/ftl/benchmark`. Leave it empty for the original Rebel encounter. For a Sector 8 test, write `flagship1`, `flagship2` or `flagship3` as the first word.
+2. Launch the game. It starts the selected battle unpaused with saves and settings persistence disabled.
+3. Wait for `ux0:data/ftl/frames.csv`. The game buffers 30 samples for the original test or 60 for the Flagship. Allow about 50 or 85 seconds respectively. It also logs heap, texture usage and audio counters in `FTLRecomp.log`.
 4. Close the game and remove `benchmark` to restore normal startup.
 
-The first two samples include loading and simulation catch-up. Keep these in the report and compare the remaining 28 samples for sustained performance. Check that `active` stays at 1. Leave the overlay off during comparisons.
+The first two samples include loading and simulation catch-up. Keep these in the report and compare the remaining samples for sustained performance. Check that `active` stays at 1 and copy the results before starting the next test. Leave the overlay off during comparisons.
+
+Each Flagship test starts independently on Hard with Advanced Edition enabled. The Kestrel has eight crew, a level 25 reactor, four shield bubbles and four weapons on autofire. The boss starts with its original crew in the rooms that remain in that phase. No damage carries over from previous phases. The test includes the normal boss AI, power surges and first-use asset loads. It does not measure memory accumulated over a full campaign.
 
 On a physical Vita at 444/222/166 MHz, the packaged build at `a7a7050` took 2.33 seconds to present the first combat frame. The next sample included a 346 ms catch-up frame.
 The following 28.03 seconds of active combat averaged 59.94 FPS over 1,680 presentations. The longest frame took 20.63 ms, with zero frames above 25 ms.
 At the end of the run the game reported 22.3 MiB of textures and 65.5 MiB of heap. This fixture skips the ordinary first-launch menu and loads a single encounter, so memory use can be higher in a full run.
+
+### Sector 8 results
+
+The physical Vita ran each phase once at 444/222/166 MHz with audio enabled and the in-game overlay off. The first combat frame took 2.65–2.70 seconds, followed by a catch-up frame of 704–737 ms. All 58 subsequent samples per phase reported an active gameplay clock. Average FPS is total presentations divided by elapsed time. The low is the slowest roughly one-second sample. Memory figures are end-of-test readings.
+
+| Phase | Frames | Average FPS | Low FPS | Worst frame | Frames over 25 ms | Heap | Textures |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2,908 | 49.6 | 24.8 | 82 ms | 181 | 87.1 MiB | 26.1 MiB |
+| 2 | 1,800 | 30.4 | 10.8 | 103 ms | 1,475 | 82.4 MiB | 25.7 MiB |
+| 3 | 2,496 | 42.4 | 33.6 | 223 ms | 848 | 85.1 MiB | 27.6 MiB |
+
+Phase 2 averaged 15.3 ms of simulation, 15.4 ms of drawing and 0.9 ms of presentation per frame. Phases 1 and 2 both slowed sharply around 17, 36 and 56 seconds after warm-up. Profile the shared beam effect first. The shield-clipped path in `Renderer::laser` rasterizes a bounding rectangle on the CPU and uploads a new texture each frame. The timing data alone cannot attribute the drops to a specific function.
+
+Phase 3 includes a 223 ms frame in the last sample, when the Kestrel reached zero hull. The game stayed running and reported no audio failures across all three tests.
 
 ### Remaining tests
 
@@ -84,4 +100,4 @@ At the end of the run the game reported 22.3 MiB of textures and 65.5 MiB of hea
   If memory keeps growing, evict unused enemy hulls and backgrounds between encounters, invalidate cached mask stencils when evicting their source textures, and release music outside the current playlist after its voices finish fading.
 * If texture use still spills into user RAM, downsample large backgrounds first while preserving logical dimensions and full-resolution text and UI.
   Check opaque backgrounds for RGB565 suitability before reducing color precision.
-* Check busy late-game encounters, audio timing by ear and suspend/resume on hardware.
+* Check audio timing by ear and suspend/resume on hardware.
