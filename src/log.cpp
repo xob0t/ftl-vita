@@ -289,6 +289,11 @@ void start(const Config& config, const std::filesystem::path& logFile, bool inte
         s.console = !interactive || config.console;
         prepareConsole(s, interactive && config.console);
         if (interactive && config.file && config.level != Level::Off) {
+#ifdef __vita__
+            // Vita3K can leave the old tail after a shorter truncating write.
+            std::error_code ignored;
+            std::filesystem::remove(logFile, ignored);
+#endif
             s.file.open(logFile, std::ios::binary | std::ios::trunc);
         }
     }

@@ -311,7 +311,15 @@ void Settings::write(const std::filesystem::path& path) const {
     if (path.has_parent_path()) {
         std::filesystem::create_directories(path.parent_path());
     }
+#ifdef __vita__
+    // A shorter truncating write can retain trailing bytes on Vita3K.
+    // Write a fresh file before replacing the previous settings.
+    const std::filesystem::path temporary = path.string() + ".tmp";
+    std::filesystem::remove(temporary);
+    std::ofstream out(temporary, std::ios::trunc);
+#else
     std::ofstream out(path, std::ios::trunc);
+#endif
     out << nlohmann::json{{"schema_version", 1},
                           {"language", language},
                           {"language_selected", languageSelected},
@@ -333,9 +341,12 @@ void Settings::write(const std::filesystem::path& path) const {
                           {"hotkeys", hotkeys}}
                .dump(2)
         << '\n';
-    out.flush();
+    out.close();
     if (!out) {
         throw std::runtime_error("cannot_write_settings");
     }
+#ifdef __vita__
+    std::filesystem::rename(temporary, path);
+#endif
 }
 } // namespace ftl
