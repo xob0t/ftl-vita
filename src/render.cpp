@@ -1413,6 +1413,56 @@ void Renderer::laser(SDL_FPoint from,
         check(SDL_RenderGeometry(renderer_, nullptr, vertices, 6, indices, 12));
         return;
     }
+#ifdef __vita__
+    if (!surface_ && ellipse->w > 0 && ellipse->h > 0) {
+        // Intersect parallel lines across the beam with the shield. In
+        // normalized shield space this is a line against a unit circle.
+        // Each one-pixel strip keeps the beam's center-to-edge alpha ramp.
+        const float sx = 2.f / ellipse->w, sy = 2.f / ellipse->h;
+        const float vx = direction.x * sx, vy = direction.y * sy;
+        const float inv = 1.f / (vx * vx + vy * vy);
+        const auto cut = [&](float across) {
+            const auto p = point(0, across);
+            const float x = (p.x - ellipse->x) * sx - 1.f;
+            const float y = (p.y - ellipse->y) * sy - 1.f;
+            const float middle = -(x * vx + y * vy) * inv;
+            const float cross = x * vy - y * vx;
+            const float half = std::sqrt(std::max(0.f, (1.f - cross * cross * inv) * inv));
+            // A miss gives a zero-length interior and two adjacent exterior spans.
+            return std::array{0.f, std::clamp(middle - half, 0.f, float(length)),
+                              std::clamp(middle + half, 0.f, float(length)), float(length)};
+        };
+        const auto vertex = [&](float along, float across) {
+            const auto p = point(along, across);
+            const auto pos = transformed({p.x, p.y, 0, 0});
+            const float alpha = across == 0 ? 1.f : 1.f - across / (across < 0 ? upper : lower);
+            return SDL_Vertex{{pos.x, pos.y},
+                              {color.r / 255.f * tint_, color.g / 255.f * tint_,
+                               color.b / 255.f * tint_, color.a / 255.f * alpha},
+                              {0, 0}};
+        };
+        std::vector<SDL_Vertex> triangles;
+        triangles.reserve(std::size_t(lower - upper) * (outside ? 12 : 6));
+        auto a = cut(upper);
+        for (float row = upper; row < lower; ++row) {
+            const auto b = cut(row + 1);
+            for (int i = outside ? 0 : 1; i < 3; i += 2) {
+                if (a[i] == a[i + 1] && b[i] == b[i + 1]) {
+                    continue;
+                }
+                const auto p = vertex(a[i], row), q = vertex(a[i + 1], row);
+                const auto r = vertex(b[i + 1], row + 1), s = vertex(b[i], row + 1);
+                triangles.insert(triangles.end(), {p, q, r, p, r, s});
+            }
+            a = b;
+        }
+        if (!triangles.empty()) {
+            check(SDL_RenderGeometry(renderer_, nullptr, triangles.data(),
+                                     int(triangles.size()), nullptr, 0));
+        }
+        return;
+    }
+#endif
     // BeamWeapon434fa0 uses a binary ellipse stencil for the unreduced
     // exterior part and the reduced interior part. Rasterize the same mask
     // without modifying the scene or sampling gameplay state.
