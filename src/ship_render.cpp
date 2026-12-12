@@ -381,6 +381,13 @@ void ShipPainter::draw(const ShipDefinition& s,
     }
     // Ship::OnInit 0x48db81: two-pixel walls lie inside each room,
     // with a nineteen-pixel opening centred in a door's 35-pixel segment.
+#ifdef __vita__
+    std::vector<Rect> walls;
+    walls.reserve(s.rooms.size() * 12);
+    const auto wall = [&](Rect r) { walls.push_back(r); };
+#else
+    const auto wall = [&](Rect r) { renderer_.fill(r, {0, 0, 0, 255}); };
+#endif
     for (const auto& room : s.rooms) {
         for (int side = 0; side < 4; ++side) {
             bool vertical = side < 2;
@@ -395,17 +402,15 @@ void ShipPainter::draw(const ShipDefinition& s,
                 });
                 auto line = [&](int a, int count) {
                     if (vertical) {
-                        renderer_.fill({x + boundary - (side == 1 ? 2 : 0),
-                                        y + start + offset + a,
-                                        2,
-                                        float(count)},
-                                       {0, 0, 0, 255});
+                        wall({x + boundary - (side == 1 ? 2 : 0),
+                             y + start + offset + a,
+                             2,
+                             float(count)});
                     } else {
-                        renderer_.fill({x + start + offset + a,
-                                        y + boundary - (side == 3 ? 2 : 0),
-                                        float(count),
-                                        2},
-                                       {0, 0, 0, 255});
+                        wall({x + start + offset + a,
+                             y + boundary - (side == 3 ? 2 : 0),
+                             float(count),
+                             2});
                     }
                 };
                 if (door) {
@@ -417,6 +422,9 @@ void ShipPainter::draw(const ShipDefinition& s,
             }
         }
     }
+#ifdef __vita__
+    renderer_.fillRects(walls, {0, 0, 0, 255});
+#endif
     const auto doorSystem =
         std::find_if(s.systems.begin(), s.systems.end(), [](const auto& system) {
             return system.id == 8 && system.installed;

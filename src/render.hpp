@@ -329,6 +329,7 @@ public:
                         float alpha = 1,
                         SDL_Color color = {255, 255, 255, 255});
     void fill(Rect r, SDL_Color color);
+    void fillRects(const std::vector<Rect>& rects, SDL_Color color);
     void texturedLine(Texture& texture, SDL_FPoint from, SDL_FPoint to, SDL_Color color);
     void polygon(const std::vector<SDL_FPoint>& points, SDL_Color color);
     void texturedPie(const std::string& name,

@@ -1211,6 +1211,26 @@ void Renderer::draw(const std::string& n, float x, float y, float tint, float al
     draw(t, {x, y, float(t.w), float(t.h)}, nullptr, tint, alpha, linear);
 }
 
+void Renderer::fillRects(const std::vector<Rect>& rects, SDL_Color c) {
+#ifdef __vita__
+    if (!rects.empty()) {
+        std::vector<SDL_FRect> batch;
+        batch.reserve(rects.size());
+        for (auto r : rects) {
+            r = transformed(r);
+            batch.push_back({r.x, r.y, r.w, r.h});
+        }
+        check(SDL_SetRenderDrawColor(
+            renderer_, Uint8(c.r * tint_), Uint8(c.g * tint_), Uint8(c.b * tint_), c.a));
+        check(SDL_RenderFillRects(renderer_, batch.data(), int(batch.size())));
+    }
+#else
+    for (auto r : rects) {
+        fill(r, c);
+    }
+#endif
+}
+
 void Renderer::fill(Rect r, SDL_Color c) {
     r = transformed(r);
     check(SDL_SetRenderDrawColor(
