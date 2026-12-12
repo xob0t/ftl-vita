@@ -1,15 +1,16 @@
 cmake_minimum_required(VERSION 3.25)
 project(FTLRecomp VERSION 0.1.0 LANGUAGES C CXX)
 
-if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+if(VITA)
+  include("${VITASDK}/share/vita.cmake")
+elseif(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "FTLRecomp requires an x64 toolchain; use the windows-vs2026 preset")
-endif()
-if(NOT NINTENDO_SWITCH AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64|x64)$" AND NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64")
+elseif(NOT NINTENDO_SWITCH AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64|x64)$" AND NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64")
   message(FATAL_ERROR "This project currently targets x86-64")
 endif()
 set(CMAKE_CONFIGURATION_TYPES "Debug;Release" CACHE STRING "Supported configurations" FORCE)
 set(CMAKE_CXX_STANDARD 23)
-if("cxx_std_26" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
+if(NOT VITA AND "cxx_std_26" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
   set(CMAKE_CXX_STANDARD 26)
 endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -96,7 +97,14 @@ add_executable(FTLRecomp
   src/ttf_font.cpp)
 target_include_directories(FTLRecomp SYSTEM PRIVATE third_party)
 target_link_libraries(FTLRecomp PRIVATE SDL3::SDL3-static freetype pugixml ftl_codecs)
-if(NINTENDO_SWITCH)
+if(VITA)
+  target_compile_options(FTLRecomp PRIVATE -ffunction-sections -fdata-sections -Wno-psabi)
+  # vita-elf-create reads this symbol after the linker has discarded unused sections.
+  target_link_options(FTLRecomp PRIVATE -Wl,--gc-sections,-u,sceUserMainThreadStackSize)
+  target_link_libraries(FTLRecomp PRIVATE pthread m)
+  vita_create_self(eboot.bin FTLRecomp STRIPPED)
+  vita_create_vpk(ftl.vpk FTLV00001 eboot.bin NAME "FTL Recompiled" VERSION "01.00")
+elseif(NINTENDO_SWITCH)
   # SDL's Switch video backend renders through Mesa (EGL + GLES2) on nouveau.
   target_link_libraries(FTLRecomp PRIVATE EGL GLESv2 glapi drm_nouveau nx m)
   target_compile_options(FTLRecomp PRIVATE -ffunction-sections)
@@ -119,11 +127,13 @@ if(WIN32)
   # original_save.cpp: SHGetFolderPathW for the original game's save folder.
   target_link_libraries(FTLRecomp PRIVATE shell32)
 endif()
-set(FTL_EXECUTABLE_NAME "FTLRecomp" CACHE STRING "Native executable basename")
-set_target_properties(FTLRecomp PROPERTIES
-  OUTPUT_NAME "${FTL_EXECUTABLE_NAME}"
-  RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/build/$<CONFIG>"
-  PDB_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/build/$<CONFIG>")
+if(NOT VITA)
+  set(FTL_EXECUTABLE_NAME "FTLRecomp" CACHE STRING "Native executable basename")
+  set_target_properties(FTLRecomp PROPERTIES
+    OUTPUT_NAME "${FTL_EXECUTABLE_NAME}"
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/build/$<CONFIG>"
+    PDB_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/build/$<CONFIG>")
+endif()
 if(MSVC)
   # VS 2026 exposes newer features through latest mode. This is not a
   # declaration of complete C++26 conformance; portable code requires C++23.
@@ -145,7 +155,7 @@ endif()
 # not inherit FTLRecomp's warning-as-error policy. Its wrappers are still linted.
 
 # The tools/ folder (format, lint and test scripts) is not in the public tree.
-if(NOT EXISTS "${PROJECT_SOURCE_DIR}/tools" OR NINTENDO_SWITCH)
+if(NOT EXISTS "${PROJECT_SOURCE_DIR}/tools" OR NINTENDO_SWITCH OR VITA)
   set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 endif()
 find_package(Python3 COMPONENTS Interpreter)

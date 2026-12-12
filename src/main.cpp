@@ -15,6 +15,15 @@
 #include <sstream>
 #include <stdexcept>
 
+#ifdef __vita__
+#include <psp2/io/stat.h>
+extern "C" {
+// Leave space outside newlib for GXM's pools and texture spillover.
+unsigned int _newlib_heap_size_user = 160 * 1024 * 1024;
+unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
+}
+#endif
+
 namespace {
 using ftl::Json;
 
@@ -464,6 +473,11 @@ int automation(ftl::Renderer& renderer,
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef __vita__
+    static_assert(sizeof(void*) == 4);
+    sceIoMkdir("ux0:data/ftl", 0777);
+    const std::filesystem::path executable = "ux0:data/ftl/FTLRecomp";
+#else
     static_assert(sizeof(void*) == 8);
 #ifdef __SWITCH__
     // hbmenu passes an sdmc: path as argv[0], which std::filesystem cannot make
@@ -471,6 +485,7 @@ int main(int argc, char** argv) {
     const std::filesystem::path executable = "sdmc:/switch/ftl/ftl.nro";
 #else
     const auto executable = std::filesystem::absolute(argv[0]);
+#endif
 #endif
     std::filesystem::path data = executable.parent_path() / "ftl.dat";
     std::string fixture = "fresh";
@@ -591,15 +606,18 @@ int main(int argc, char** argv) {
         if (explicitHeight) {
             settings.height = height;
         }
-#ifdef __SWITCH__
-        // The Switch panel and dock are 60 Hz, always fullscreen at the
-        // original 1280x720.
+#if defined(__SWITCH__) || defined(__vita__)
         // VSync alone paces frames: a separate 60 FPS limiter beats against the
         // display clock and drops a frame now and then.
         settings.vsync = true;
         settings.frameLimit = false;
+#ifdef __vita__
+        settings.width = 960;
+        settings.height = 544;
+#else
         settings.width = 1280;
         settings.height = 720;
+#endif
         renderFps = 0;
         framePeriod = ftl::TimeController::framePeriod(renderFps);
 #endif
@@ -682,8 +700,8 @@ int main(int argc, char** argv) {
             SDL_SetWindowTitle(renderer.window(), title.c_str());
         };
         updateTitle();
-#ifndef __SWITCH__
-        // On Switch this would open the software keyboard over the game.
+#if !defined(__SWITCH__) && !defined(__vita__)
+        // Avoid opening the console's software keyboard over the game.
         SDL_StartTextInput(renderer.window());
 #endif
         ftl::GamepadCursor gamepad;
