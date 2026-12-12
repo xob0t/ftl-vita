@@ -7,6 +7,7 @@
 #include <SDL3/SDL_main.h>
 #include <array>
 #include <charconv>
+#include <climits>
 #include <cmath>
 #include <ctime>
 #include <deque>
@@ -79,7 +80,7 @@ int bootstrap(const ftl::Archive& archive) {
            {"event", "ready"},
            {"protocol", 1},
            {"stage", "bootstrap"},
-           {"pointer_bits", 64},
+           {"pointer_bits", sizeof(void*) * CHAR_BIT},
            {"cpp", __cplusplus},
            {"asset_entries", archive.count()},
            {"gameplay_available", false}});
@@ -251,7 +252,7 @@ int automation(ftl::Renderer& renderer,
            {"event", "ready"},
            {"schema_version", 2},
            {"stage", menu.state().at("scene")},
-           {"pointer_bits", 64},
+           {"pointer_bits", sizeof(void*) * CHAR_BIT},
            {"cpp", __cplusplus},
            {"asset_entries", archive.count()}});
     std::string line;

@@ -25,6 +25,7 @@ constexpr double minusTap = 0.3;
 constexpr double snapSettle = 0.3;
 constexpr double snapSettleAgain = 0.7;
 
+#if !defined(__vita__) && !defined(__SWITCH__)
 // Face buttons are found by their printed label, so A is the confirm button on
 // Nintendo, Xbox and PlayStation (Cross) layouts alike.
 SDL_GamepadButton labelled(SDL_Gamepad* pad, SDL_GamepadButtonLabel a, SDL_GamepadButtonLabel b) {
@@ -39,6 +40,7 @@ SDL_GamepadButton labelled(SDL_Gamepad* pad, SDL_GamepadButtonLabel a, SDL_Gamep
     }
     return SDL_GAMEPAD_BUTTON_INVALID;
 }
+#endif
 
 float rawAxis(SDL_Gamepad* pad, SDL_GamepadAxis which) {
     return float(SDL_GetGamepadAxis(pad, which)) / 32767.f;
