@@ -107,6 +107,10 @@ if(VITA)
   target_compile_options(FTLRecomp PRIVATE -ffunction-sections -fdata-sections -Wno-psabi)
   # vita-elf-create reads this symbol after the linker has discarded unused sections.
   target_link_options(FTLRecomp PRIVATE -Wl,--gc-sections,-u,sceUserMainThreadStackSize)
+  # libstdc++ probes pthread_cancel for thread support and uses weak
+  # references for condition variables. Pull these from the static SDK.
+  target_link_options(FTLRecomp PRIVATE
+    -Wl,-u,pthread_cancel,-u,pthread_once,-u,pthread_cond_wait,-u,pthread_cond_destroy,-u,pthread_cond_broadcast)
   target_link_libraries(FTLRecomp PRIVATE pthread m)
   vita_create_self(eboot.bin FTLRecomp STRIPPED)
   vita_create_vpk(ftl.vpk FTLV00001 eboot.bin NAME "FTL Recompiled" VERSION "01.00")

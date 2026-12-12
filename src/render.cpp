@@ -546,13 +546,20 @@ const std::vector<unsigned char>& Renderer::pixels(Texture& texture) {
 }
 
 void Renderer::prefetchImages() {
-#ifdef __vita__
-    // Load only artwork that reaches the screen, including enemy ships.
-    return;
-#endif
     if (surface_ || prefetch_) {
         return;
     }
+#ifdef __vita__
+    // Keep cold reads for projectiles, impacts and combat indicators out
+    // of the first volley. Leave hulls, backgrounds and menus on demand.
+    static constexpr std::string_view common[] = {
+        "img/effects/explosion", "img/weapons/laser_", "img/weapons/missile_",
+        "img/numbers/", "img/statusui/top_shieldsquare", "img/people/skill_",
+        "img/icons/arrow.png"};
+    constexpr bool includeShips = false;
+    constexpr bool includeRoot = false;
+#else
+    constexpr bool includeRoot = true;
     // Artwork most screens and every fight use, then the enemy hulls. Large
     // one-off screens (backgrounds, menus, the hangar) still load on demand.
     static constexpr std::string_view common[] = {
@@ -568,6 +575,7 @@ void Renderer::prefetchImages() {
     const auto applet = appletGetAppletType();
     includeShips = applet == AppletType_Application || applet == AppletType_SystemApplication;
 #endif
+#endif
     std::vector<std::string> first;
     std::vector<std::string> later;
     const auto languagePrefix = "img/loc-" + archiveKey(imageLanguage_) + '/';
@@ -575,18 +583,16 @@ void Renderer::prefetchImages() {
         if (!name.starts_with("img/") || name.starts_with("img/loc-") || !name.ends_with(".png")) {
             continue;
         }
+        const bool shared =
+            (includeRoot && name.find('/', 4) == std::string::npos) ||
+            std::ranges::any_of(common, [&](auto prefix) { return name.starts_with(prefix); });
+        if (!shared && !(includeShips && name.starts_with("img/ships_glow/"))) {
+            continue;
+        }
         // image() prefers a localized override, so decode that one instead.
-        auto key = name;
-        if (const auto localized = languagePrefix + name.substr(4); archive_.contains(localized)) {
-            key = localized;
-        }
-        const auto rest = std::string_view(name).substr(4);
-        if (rest.find('/') == std::string_view::npos ||
-            std::ranges::any_of(common, [&](auto prefix) { return name.starts_with(prefix); })) {
-            first.push_back(std::move(key));
-        } else if (includeShips && name.starts_with("img/ships_glow/")) {
-            later.push_back(std::move(key));
-        }
+        auto localized = languagePrefix + name.substr(4);
+        auto& queue = shared ? first : later;
+        queue.push_back(archive_.contains(localized) ? std::move(localized) : name);
     }
     std::ranges::sort(first);
     std::ranges::sort(later);
