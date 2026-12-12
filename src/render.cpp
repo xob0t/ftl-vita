@@ -10,6 +10,8 @@
 #include <unordered_set>
 #ifdef __SWITCH__
 #include <switch.h>
+#elif defined(__vita__)
+#include <psp2/gxm.h>
 #endif
 
 namespace ftl {
@@ -1794,6 +1796,12 @@ void Renderer::present() {
         check(SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255));
         check(SDL_RenderClear(renderer_));
         check(SDL_RenderTexture(renderer_, target_, nullptr, nullptr));
+#ifdef __vita__
+        // SDL 3.2.26 rotates two GXM vertex pools but allows two pending
+        // swaps. Finish the previous swap before queuing this one, so the
+        // next frame cannot overwrite vertices still in use by the GPU.
+        sceGxmDisplayQueueFinish();
+#endif
         check(SDL_RenderPresent(renderer_));
         check(SDL_SetRenderTarget(renderer_, target_));
         return;
