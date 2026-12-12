@@ -126,6 +126,10 @@ endif()
 if(WIN32)
   # original_save.cpp: SHGetFolderPathW for the original game's save folder.
   target_link_libraries(FTLRecomp PRIVATE shell32)
+  if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # Unoptimized JSON templates exceed the regular COFF section count.
+    set_source_files_properties(src/run_persistence.cpp PROPERTIES COMPILE_OPTIONS -Wa,-mbig-obj)
+  endif()
 endif()
 if(NOT VITA)
   set(FTL_EXECUTABLE_NAME "FTLRecomp" CACHE STRING "Native executable basename")
