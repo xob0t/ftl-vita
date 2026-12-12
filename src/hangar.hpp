@@ -1,6 +1,7 @@
 #pragma once
 #include "audio.hpp"
 #include "combat.hpp"
+#include "navigation.hpp"
 #include "profile.hpp"
 #include "render.hpp"
 #include "ship_render.hpp"
@@ -196,6 +197,8 @@ public:
     void key(const std::string& key);
     void inputText(const std::string& value);
     void semantic(const std::string& target, const std::string& action);
+    // What a gamepad can focus: the same buttons click() tests.
+    NavScreen navigation();
 
     void step(std::uint32_t ticks);
 

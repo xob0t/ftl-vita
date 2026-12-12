@@ -1,5 +1,6 @@
 #pragma once
 #include "audio.hpp"
+#include "navigation.hpp"
 #include "render.hpp"
 #include "resources.hpp"
 #include "run.hpp"
@@ -183,6 +184,8 @@ class Menu {
     std::vector<std::string> startupNoticeLines(const std::string& value);
     Json startupNoticeState();
     void controlsRender();
+    NavScreen supportNavigation();
+    void statsNavigation(NavScreen& screen);
 
     struct SupportConfirmation {
         Rect body;
@@ -418,7 +421,11 @@ public:
     void renderBoundary();
     void render();
     void semantic(const std::string& target, const std::string& action);
-    std::vector<Rect> snapTargets(SnapProbe& probe) const;
+    // What a gamepad can focus on the current screen (menu_nav.cpp).
+    NavScreen navigation();
+    // A gamepad hotkey by action name ("weapon1"), independent of the
+    // keyboard bindings. Ignored unless the flight HUD has input.
+    void padHotkey(const std::string& action);
     void language(const std::string& value);
     Json state();
 

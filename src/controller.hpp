@@ -1,0 +1,226 @@
+#pragma once
+#include "navigation.hpp"
+#include <array>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Gamepad focus controller. It reads a device-independent pad snapshot, the
+// current screen's NavScreen, and returns menu actions. It never touches SDL
+// devices, so automation can drive it with synthetic input on any platform.
+namespace ftl {
+class Renderer;
+
+enum class PadButton : std::uint8_t {
+    Confirm,   // Cross / A
+    Cancel,    // Circle / B
+    North,     // Triangle / X (Nintendo) / Y (Xbox)
+    West,      // Square / Y (Nintendo) / X (Xbox)
+    L,
+    R,
+    Start,
+    Select,
+    Up,
+    Down,
+    Left,
+    Right,
+    LeftStick,
+    RightStick,
+    // ZL / left trigger on pads that have one. Shift-click like Select.
+    Shift,
+    Count
+};
+
+constexpr std::size_t padButtonCount = std::size_t(PadButton::Count);
+
+struct PadInput {
+    bool connected = false;
+    std::array<bool, padButtonCount> buttons{};
+    // Raw stick positions, -1..1, down and right positive.
+    float leftX = 0;
+    float leftY = 0;
+    float rightX = 0;
+    float rightY = 0;
+    // ZR / right trigger held: a faster free cursor.
+    bool boost = false;
+
+    bool held(PadButton button) const {
+        return buttons[std::size_t(button)];
+    }
+};
+
+enum class PadStyle : std::uint8_t { PlayStation, Nintendo, Xbox };
+
+struct PadAction {
+    enum class Type : std::uint8_t {
+        Move,
+        LeftDown,
+        LeftUp,
+        RightClick,
+        // A key through the keyboard path (Escape).
+        Key,
+        // A named hotkey action ("weapon1"), independent of keyboard bindings.
+        Hotkey,
+        // A semantic target with an action ("click").
+        Semantic,
+        // Drop a held press without clicking.
+        CancelPointer,
+    };
+
+    Type type = Type::Move;
+    float x = 0;
+    float y = 0;
+    std::string value;
+    std::string action;
+    bool shift = false;
+
+    static PadAction at(Type type, float x, float y, bool shift = false) {
+        PadAction value;
+        value.type = type;
+        value.x = x;
+        value.y = y;
+        value.shift = shift;
+        return value;
+    }
+
+    static PadAction named(Type type, std::string value, std::string action = {}) {
+        PadAction result;
+        result.type = type;
+        result.value = std::move(value);
+        result.action = std::move(action);
+        return result;
+    }
+};
+
+class Controller {
+public:
+    explicit Controller(PadStyle style = PadStyle::PlayStation, bool padFirst = false);
+
+    void style(PadStyle style) {
+        style_ = style;
+    }
+
+    PadStyle style() const {
+        return style_;
+    }
+
+    // One frame: compares the snapshot with the previous one and returns the
+    // actions to apply. `screen` describes the screen as it is now.
+    std::vector<PadAction> update(const PadInput& input, double seconds, const NavScreen& screen);
+
+    // A mouse or touch moved or pressed: hide the focus until the next
+    // directional input and keep the free cursor where the pointer is.
+    void pointerActivity(float x, float y);
+
+    // Whether the game should skip its own arrow pointer this frame.
+    bool hidesPointer() const;
+    // True while a press or a picked-up item is held, as a held mouse button.
+    bool leftHeld() const {
+        return confirmHeld_ || carrying_;
+    }
+
+    bool takePerfToggle() {
+        return std::exchange(perfToggle_, false);
+    }
+
+    // Draws the focus brackets, the prompt strip and, while Select is held,
+    // the controls card. Call after the frame.
+    void draw(Renderer& renderer) const;
+
+    // For tests and the automation protocol.
+    const std::string& focus() const {
+        return focus_;
+    }
+
+    const std::string& screenKey() const {
+        return screenKey_;
+    }
+
+    bool focusVisible() const {
+        return focusVisible_;
+    }
+
+    bool carrying() const {
+        return carrying_;
+    }
+
+    bool helpVisible() const {
+        return help_;
+    }
+
+    SDL_FPoint cursor() const {
+        return {x_, y_};
+    }
+
+    struct Prompt {
+        PadButton button;
+        std::string text;
+        // Draw as a pair (L/R, left/right).
+        PadButton pair = PadButton::Count;
+    };
+
+    const std::vector<Prompt>& prompts() const {
+        return prompts_;
+    }
+
+    // Spatial neighbour of `from` in a direction (dx, dy is one of the four
+    // unit directions) among `items`, or -1. Exposed for tests.
+    static int neighbour(const std::vector<NavItem>& items, int from, int dx, int dy,
+                         const std::vector<bool>* allowed = nullptr);
+
+private:
+    enum class Device : std::uint8_t { Pad, Pointer };
+
+    PadStyle style_;
+    Device device_;
+    PadInput previous_;
+    float x_ = 640;
+    float y_ = 360;
+    double time_ = 0;
+    std::string screenKey_;
+    bool screenNoRestore_ = false;
+    double screenAge_ = 0;
+    std::string focus_;
+    Rect focusRect_{};
+    bool focusVisible_ = false;
+    std::map<std::string, std::string> memory_;
+    // Directional repeat.
+    int heldDx_ = 0;
+    int heldDy_ = 0;
+    double repeatLeft_ = 0;
+    bool directionLocked_ = false;
+    // Cross press bookkeeping.
+    bool confirmHeld_ = false;
+    std::string pressScreen_;
+    std::string pressItem_;
+    bool carryPending_ = false;
+    bool carrying_ = false;
+    std::string carrySource_;
+    // Select: hold for help, chord with other buttons.
+    double selectHeld_ = -1;
+    bool chorded_ = false;
+    bool help_ = false;
+    bool perfToggle_ = false;
+    bool perfCombo_ = false;
+    SDL_FPoint lastMove_{-1, -1};
+    // Drawing state captured from the last update.
+    std::vector<Prompt> prompts_;
+    NavScreen::Prompts promptPlace_ = NavScreen::Prompts::BottomRight;
+    bool flight_ = false;
+    bool hasFocusItem_ = false;
+    bool pointerOnly_ = false;
+
+    int find(const NavScreen& screen, const std::string& id) const;
+    void enterScreen(const NavScreen& screen, std::vector<PadAction>& actions);
+    void ensureFocus(const NavScreen& screen);
+    void navigate(const NavScreen& screen, int dx, int dy, std::vector<PadAction>& actions);
+    void moveTo(SDL_FPoint point, std::vector<PadAction>& actions);
+    SDL_FPoint target(const NavScreen& screen) const;
+    void back(const NavScreen& screen, std::vector<PadAction>& actions);
+    void buildPrompts(const NavScreen& screen);
+    void drawGlyph(Renderer& renderer, PadButton button, float x, float y) const;
+    float glyphWidth(Renderer& renderer, PadButton button) const;
+};
+} // namespace ftl

@@ -1641,7 +1641,7 @@ void Hangar::render() {
 
 void Hangar::renderOuter() {
     achievementTooltips();
-    if (mx_ >= 0 && editing_.empty()) {
+    if (mx_ >= 0 && editing_.empty() && !pointerHidden) {
         renderer_.draw(hover_.empty() ? "img/mouse/pointerInvalid.png"
                                       : "img/mouse/pointerValid.png",
                        mx_,
@@ -2126,5 +2126,73 @@ nlohmann::json Hangar::state() {
             {"launch_requested", start_},
             {"start_enabled", advanced_ || (family_ != 9 && type_ != 2)},
             {"gameplay_available", false}};
+}
+} // namespace ftl
+
+namespace ftl {
+NavScreen Hangar::navigation() {
+    NavScreen screen;
+    screen.back = {NavBack::Kind::Key, "Escape"};
+    const auto all = buttons();
+    for (const auto& b : all) {
+#if defined(__vita__) || defined(__SWITCH__)
+        // No keyboard to type a name with.
+        if (b.id == "rename" || b.id == "crew_rename") {
+            continue;
+        }
+#endif
+        // Skip what cannot be pressed, but keep the selected tab or layout
+        // so the row stays navigable around it.
+        if (!b.enabled && !b.selected) {
+            continue;
+        }
+        if (b.id.starts_with("ship:") && !catalog_.ship(std::stoi(b.id.substr(5)), listType_)) {
+            continue;
+        }
+        NavItem value;
+        value.id = b.id;
+        value.rect = b.rect;
+        if (b.id.starts_with("crew:")) {
+            // The visible face of the customize button.
+            value.rect = {b.rect.x + 4, b.rect.y + 4, 92, 12};
+        }
+        if (b.selected && !b.enabled) {
+            value.flags = NavItem::NoConfirm;
+        }
+        if (b.id == "start") {
+            value.label = "Launch";
+        }
+        screen.items.push_back(std::move(value));
+    }
+    if (list_ && listTutorialPage_ >= 0) {
+        screen.key = "hangar:list_tutorial";
+        screen.confirmDelay = .3;
+        screen.back = {};
+        return screen;
+    }
+    if (list_) {
+        screen.key = "hangar:list:" + std::to_string(listType_);
+        screen.initial = "ship:" + std::to_string(family_);
+        screen.tabPrevious = "list_type:" + std::to_string((listType_ + 2) % 3);
+        screen.tabNext = "list_type:" + std::to_string((listType_ + 1) % 3);
+        screen.tabLabel = "Layout";
+        return screen;
+    }
+    if (customCrew_ >= 0) {
+        screen.key = "hangar:crew";
+        screen.initial = "crew_accept";
+        screen.tabPrevious = "crew_previous";
+        screen.tabNext = "crew_next";
+        screen.tabLabel = "Look";
+        screen.backLabel = "Done";
+        return screen;
+    }
+    screen.key = "hangar:ship";
+    screen.initial = "start";
+    screen.tabPrevious = "previous";
+    screen.tabNext = "next";
+    screen.tabLabel = "Ship";
+    screen.backLabel = "Main menu";
+    return screen;
 }
 } // namespace ftl

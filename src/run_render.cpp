@@ -2484,7 +2484,7 @@ void Run::renderOuter() {
     // active CommandGui/modal window, including externally hosted options.
     renderer_.setTint(1);
     if (writeErrorOpen_) {
-        if (mouseX_ >= 0 && mouseY_ >= 0) {
+        if (mouseX_ >= 0 && mouseY_ >= 0 && !pointerHidden) {
             renderer_.draw(pointerValid_ ? "img/mouse/pointerValid.png"
                                          : "img/mouse/pointerInvalid.png",
                            mouseX_,
@@ -2506,7 +2506,7 @@ void Run::renderOuter() {
     if (externalModal_ || mapOpen_ || defeated_ ||
         (jumpTicks_ == 0 && arrivalTicks_ == 0 &&
          (event_ || (!panel_.empty() && panel_ != "sector")))) {
-        if (mouseX_ >= 0 && mouseY_ >= 0) {
+        if (mouseX_ >= 0 && mouseY_ >= 0 && !pointerHidden) {
             renderer_.draw(pointer, mouseX_, mouseY_);
         }
         return;
@@ -2538,7 +2538,7 @@ void Run::renderOuter() {
             renderer_.sprite(renderer_.image("img/mouse/mouse_door_strip.png"),
                              {mouseX_, mouseY_, 32, 32},
                              {static_cast<float>(frame * 32), 0, 32, 32});
-        } else {
+        } else if (aiming_ >= 0 || !pointerHidden) {
             renderer_.draw(aiming_ >= 0
                                ? "img/mouse/mouse_crosshairs" +
                                      std::string(autofire_ != forceAutofire_ ? "3_" : "2_") +

@@ -43,6 +43,9 @@ target_include_directories(ftl_codecs SYSTEM PRIVATE third_party)
 add_executable(FTLRecomp
   src/main.cpp
   src/gamepad.cpp
+  src/controller.cpp
+  src/menu_nav.cpp
+  src/run_nav.cpp
   src/image_prefetch.cpp
   src/perf_overlay.cpp
   src/log.cpp

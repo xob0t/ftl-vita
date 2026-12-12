@@ -4,6 +4,7 @@
 #include "combat_skills.hpp"
 #include "events.hpp"
 #include "hangar.hpp"
+#include "navigation.hpp"
 #include "log.hpp"
 #include "original_save.hpp"
 #include "profile.hpp"
@@ -819,6 +820,13 @@ class Run {
     };
 
     std::vector<VoyageButton> voyageButtons() const;
+    // Gamepad focus for panels, the store and equipment slots (run_nav.cpp
+    // dispatches; each lives beside the click handler it mirrors).
+    void voyageNavigation(NavScreen& screen) const;
+    void storeNavigation(NavScreen& screen) const;
+    void inventoryNavigation(NavScreen& screen) const;
+    void flightNavigation(NavScreen& screen) const;
+    void tutorialNavigation(NavScreen& screen) const;
 
     struct PauseMenuLayout {
         Rect menu;
@@ -2714,10 +2722,8 @@ public:
     }
 
     void semantic(const std::string& target, const std::string& action);
-    // Rooms and map beacons the gamepad's snap mode can select. They are
-    // hit-tested without Rect::contains, so the hit probe cannot see them.
-    // Sets how much else the probe should look at.
-    std::vector<Rect> snapTargets(SnapProbe& probe) const;
+    // What a gamepad can focus on the run's current layer (run_nav.cpp).
+    NavScreen navigation() const;
 
     void inputText(const std::string& value) {
         if (writeErrorOpen_) {

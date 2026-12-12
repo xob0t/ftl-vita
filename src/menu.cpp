@@ -1203,18 +1203,6 @@ void Menu::advance(double seconds) {
     syncRunProgression();
 }
 
-std::vector<Rect> Menu::snapTargets(SnapProbe& probe) const {
-    probe = SnapProbe::Everything;
-    if (!run_.isOpen()) {
-        return {};
-    }
-    if (!modal_.empty()) {
-        probe = SnapProbe::PointerOnly;
-        return {};
-    }
-    return run_.snapTargets(probe);
-}
-
 void Menu::semantic(const std::string& target, const std::string& action) {
     if (modal_ == "startup_notice") {
         const auto rectangles = startupNoticeRects();
@@ -1381,7 +1369,7 @@ void Menu::languagePicker(bool pointer) {
         }
         y += i == 0 ? 46 : 37;
     }
-    if (pointer && mouseX_ >= 0 && mouseY_ >= 0) {
+    if (pointer && mouseX_ >= 0 && mouseY_ >= 0 && !pointerHidden) {
         renderer_.draw(languageHover_ >= 0 ? "img/mouse/pointerValid.png"
                                            : "img/mouse/pointerInvalid.png",
                        mouseX_,
@@ -1446,7 +1434,7 @@ void Menu::render() {
         creditsRender();
         run_.renderApplicationPopup();
         // CreditScreen5597a0 resets MouseControl rather than hiding it.
-        if (mouseX_ >= 0 && mouseY_ >= 0) {
+        if (mouseX_ >= 0 && mouseY_ >= 0 && !pointerHidden) {
             renderer_.draw("img/mouse/pointerInvalid.png", mouseX_, mouseY_);
         }
         ++frame_;
@@ -1483,7 +1471,7 @@ void Menu::render() {
         renderer_.clear();
         languagePicker(false);
         run_.renderApplicationPopup();
-        if (mouseX_ >= 0 && mouseY_ >= 0) {
+        if (mouseX_ >= 0 && mouseY_ >= 0 && !pointerHidden) {
             renderer_.draw(languageHover_ >= 0 ? "img/mouse/pointerValid.png"
                                                : "img/mouse/pointerInvalid.png",
                            mouseX_,
@@ -1517,7 +1505,7 @@ void Menu::render() {
         renderer_.setTint(1);
         languagePicker(false);
         run_.renderApplicationPopup();
-        if (mouseX_ >= 0 && mouseY_ >= 0) {
+        if (mouseX_ >= 0 && mouseY_ >= 0 && !pointerHidden) {
             renderer_.draw(languageHover_ >= 0 ? "img/mouse/pointerValid.png"
                                                : "img/mouse/pointerInvalid.png",
                            mouseX_,
@@ -1552,7 +1540,7 @@ void Menu::render() {
     if (modal_.empty() && !hasSave_ && buttons_[0].hover && animationTick_ - hoverTick_ >= 10) {
         renderer_.tooltip("", noSaveText_, {mouseX_, mouseY_}, 0, locale_ == "zh-Hans");
     }
-    if (mouseX_ >= 0 && mouseY_ >= 0) {
+    if (mouseX_ >= 0 && mouseY_ >= 0 && !pointerHidden) {
         bool valid = modal_ == "startup_notice" ? startupNoticeHover_ >= 0
                      : modal_ == "new_game_confirmation"
                          ? (yesHover_ || noHover_)

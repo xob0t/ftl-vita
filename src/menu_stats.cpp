@@ -1050,3 +1050,58 @@ void Menu::statsRecordsRender() {
     }
 }
 } // namespace ftl
+
+namespace ftl {
+void Menu::statsNavigation(NavScreen& screen) {
+    // The same boxes supportClick tests, plus the achievement icons so the
+    // focus shows their tooltips.
+    screen.back = {NavBack::Kind::Key, "Escape"};
+    screen.backLabel = statsShipList_ ? "Back" : "Close";
+    if (statsShipList_) {
+        screen.key = "menu:stats:list:" + std::to_string(statsListLayout_);
+        for (const auto& [action, rect] : statsShipControls()) {
+            const bool ship = action.starts_with("stats_list_ship:");
+            if (ship && !statsShipUnlocked(std::stoi(action.substr(16)), statsListLayout_)) {
+                continue;
+            }
+            screen.items.push_back({action, rect});
+        }
+        screen.initial = "stats_list_ship:" + std::to_string(statsFamily_);
+        return;
+    }
+    screen.key = std::string("menu:stats:") + (statsShipBest_ ? "ship" : "scores") +
+                 (statsAchievements_ ? ":achievements" : ":totals");
+    const std::array<std::pair<Rect, const char*>, 4> tabs{
+        {{{43, 38, 302, 53}, "stats:top_scores"},
+         {{338, 38, 291, 53}, "stats:ship_best"},
+         {{651, 38, 193, 53}, "stats:totals"},
+         {{838, 38, 387, 53}, "stats:achievements"}}};
+    for (const auto& [rect, action] : tabs) {
+        screen.items.push_back({action, rect});
+    }
+    for (const auto& [action, rect] : statsShipControls()) {
+        screen.items.push_back({action, rect});
+    }
+    if (statsShipBest_) {
+        const auto& achievements = statsShips_.at(statsSelectedShip()).achievements;
+        for (std::size_t i = 0; i < achievements.size(); ++i) {
+            screen.items.push_back({"stats_ship_achievement:" + std::to_string(i),
+                                    {410.f + 70.f * static_cast<float>(i), 118, 64, 64},
+                                    NavItem::NoConfirm});
+        }
+    }
+    if (statsAchievements_) {
+        for (std::size_t i = 0; i < statsAchievementsCatalog_.size(); ++i) {
+            screen.items.push_back(
+                {"stats_achievement:" + std::to_string(i), achievementRect(i), NavItem::NoConfirm});
+        }
+    }
+    const auto closeLabel = texts_.get("button_close", locale_);
+    const auto [closeLeft, closeRight] = renderer_.bounds(
+        localizedFont(64, closeLabel), closeLabel, locale_ == "zh-Hans" ? 1.f : 4.f);
+    const float closeWidth = std::max(138.f, std::round(closeRight - closeLeft) + 8);
+    screen.items.push_back(
+        {"support:close", {1155.f - float(int(closeWidth) / 2), 627, closeWidth, 46}});
+    screen.initial = "support:close";
+}
+} // namespace ftl

@@ -1,10 +1,12 @@
 #include "blueprints.hpp"
+#include "controller.hpp"
 #include "gamepad.hpp"
 #include "perf_overlay.hpp"
 #include "log.hpp"
 #include "menu.hpp"
 #include "settings.hpp"
 #include <SDL3/SDL_main.h>
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <climits>
@@ -13,6 +15,7 @@
 #include <deque>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 
@@ -134,22 +137,135 @@ std::uint32_t count(const Json& q, const char* key, std::uint32_t max) {
     return std::uint32_t(n);
 }
 
-// The clickable boxes of the current screen for the gamepad's snap mode.
-// Points at a spot nothing covers and records what the hover (and draw)
-// code tests there, plus the targets the screen lists itself. Leaves the
-// pointer at that spot; the caller moves it back.
-std::vector<ftl::Rect> snapTargets(ftl::Menu& menu) {
-    auto probe = ftl::SnapProbe::Everything;
-    std::vector<ftl::Rect> rects = menu.snapTargets(probe);
-    if (probe != ftl::SnapProbe::Nothing) {
-        ftl::hitProbe = &rects;
-        menu.move(ftl::hitProbeX, ftl::hitProbeY);
-        if (probe == ftl::SnapProbe::Everything) {
-            menu.render();
-        }
-        ftl::hitProbe = nullptr;
+// The current screen's gamepad focus model; an empty screen if building it
+// fails, so a layout bug never takes the game down.
+ftl::NavScreen navigation(ftl::Menu& menu) {
+    try {
+        return menu.navigation();
+    } catch (const std::exception& e) {
+        ftl::logging::warning("gamepad", "navigation failed: {}", e.what());
+        ftl::NavScreen screen;
+        screen.key = "error";
+        screen.pointerOnly = true;
+        return screen;
     }
-    return rects;
+}
+
+// Applies the controller's actions through the same entry points as mouse
+// and keyboard input.
+void applyPad(ftl::Menu& menu, const std::vector<ftl::PadAction>& actions) {
+    using Type = ftl::PadAction::Type;
+    for (const auto& action : actions) {
+        switch (action.type) {
+        case Type::Move:
+            menu.move(action.x, action.y);
+            break;
+        case Type::LeftDown:
+            menu.move(action.x, action.y);
+            menu.modifier(action.shift);
+            menu.pointerDown(action.x, action.y);
+            break;
+        case Type::LeftUp:
+            menu.pointerUp(action.x, action.y);
+            break;
+        case Type::RightClick:
+            menu.rightClick(action.x, action.y);
+            break;
+        case Type::Key:
+            menu.key(action.value);
+            break;
+        case Type::Hotkey:
+            menu.padHotkey(action.value);
+            break;
+        case Type::Semantic:
+            try {
+                menu.semantic(action.value, action.action);
+            } catch (const std::exception& e) {
+                ftl::logging::verbose("gamepad", "'{}' unavailable: {}", action.value, e.what());
+            }
+            break;
+        case Type::CancelPointer:
+            menu.cancelPointer();
+            break;
+        }
+    }
+}
+
+Json rectJson(const ftl::Rect& r) {
+    return {r.x, r.y, r.w, r.h};
+}
+
+Json navigationJson(const ftl::NavScreen& screen) {
+    Json items = Json::array();
+    for (const auto& item : screen.items) {
+        Json flags = Json::array();
+        for (const auto& [flag, name] :
+             std::array<std::pair<ftl::NavItem::Flag, const char*>, 5>{
+                 {{ftl::NavItem::NoConfirm, "no_confirm"},
+                  {ftl::NavItem::Draggable, "draggable"},
+                  {ftl::NavItem::DropTarget, "drop_target"},
+                  {ftl::NavItem::Secondary, "secondary"},
+                  {ftl::NavItem::RightClick, "right_click"}}}) {
+            if (item.has(flag)) {
+                flags.push_back(name);
+            }
+        }
+        items.push_back({{"id", item.id},
+                         {"rect", rectJson(item.rect)},
+                         {"flags", flags},
+                         {"left", item.left},
+                         {"right", item.right},
+                         {"label", item.label}});
+    }
+    const char* backKinds[] = {"none", "key", "semantic", "right_click"};
+    return {{"key", screen.key},
+            {"items", items},
+            {"initial", screen.initial},
+            {"back", {{"kind", backKinds[int(screen.back.kind)]}, {"value", screen.back.value}}},
+            {"tab_previous", screen.tabPrevious},
+            {"tab_next", screen.tabNext},
+            {"flight", screen.flight},
+            {"passive", screen.passive},
+            {"pointer_only", screen.pointerOnly}};
+}
+
+Json controllerJson(const ftl::Controller& controller, const ftl::NavScreen& screen) {
+    Json prompts = Json::array();
+    for (const auto& prompt : controller.prompts()) {
+        prompts.push_back(prompt.text);
+    }
+    Json rect = nullptr;
+    for (const auto& item : screen.items) {
+        if (item.id == controller.focus()) {
+            rect = rectJson(item.rect);
+        }
+    }
+    const auto cursor = controller.cursor();
+    return {{"screen", controller.screenKey()},
+            {"focus", controller.focus()},
+            {"focus_rect", rect},
+            {"focus_visible", controller.focusVisible()},
+            {"carrying", controller.carrying()},
+            {"help", controller.helpVisible()},
+            {"cursor", {cursor.x, cursor.y}},
+            {"prompts", prompts}};
+}
+
+// Automation names for pad buttons (PlayStation and generic names).
+ftl::PadButton padButton(const std::string& name) {
+    using B = ftl::PadButton;
+    static const std::map<std::string, B> names{
+        {"cross", B::Confirm},     {"a", B::Confirm},        {"circle", B::Cancel},
+        {"b", B::Cancel},          {"triangle", B::North},   {"square", B::West},
+        {"l", B::L},               {"r", B::R},              {"start", B::Start},
+        {"select", B::Select},     {"up", B::Up},            {"down", B::Down},
+        {"left", B::Left},         {"right", B::Right},      {"l3", B::LeftStick},
+        {"r3", B::RightStick},     {"zl", B::Shift}};
+    const auto found = names.find(name);
+    if (found == names.end()) {
+        throw std::runtime_error("unknown_pad_button");
+    }
+    return found->second;
 }
 
 Json capabilities() {
@@ -169,7 +285,9 @@ Json capabilities() {
               "render_benchmark",
               "prefetch_images",
               "capture",
-              "hit_probe",
+              "pad",
+              "navigation",
+              "controller",
               "resize",
               "quit"}},
             {"fixtures",
@@ -243,6 +361,10 @@ int automation(ftl::Renderer& renderer,
     // at the application boundary, exactly as if its frame had been drawn.
     // --eager-render draws after every command, as protocol v2 originally did.
     bool stale = false;
+    // A virtual PlayStation pad, driven by "pad" requests.
+    ftl::Controller controller(ftl::PadStyle::PlayStation, true);
+    ftl::PadInput pad;
+    pad.connected = true;
     const auto refresh = [&] {
         if (stale) {
             menu.render();
@@ -426,18 +548,61 @@ int automation(ftl::Renderer& renderer,
                     throw std::runtime_error("unsupported_input_kind");
                 }
                 draw = true;
-            } else if (cmd == "hit_probe") {
-                // What the gamepad's snap mode would find on this screen.
-                const auto rects = snapTargets(menu);
-                Json list = Json::array();
-                for (const auto& r : rects) {
-                    list.push_back({r.x, r.y, r.w, r.h});
+            } else if (cmd == "navigation") {
+                result = navigationJson(navigation(menu));
+            } else if (cmd == "pad") {
+                // Sets held buttons and sticks, then runs the controller for
+                // `frames` frames of `seconds` each. "tap" presses a button
+                // for one frame and releases it on the next.
+                const double seconds = q.value("seconds", 1.0 / 60);
+                if (!std::isfinite(seconds) || seconds < 0 || seconds > 10) {
+                    throw std::runtime_error("invalid_seconds");
                 }
-                result = {{"rects", list}};
+                const auto frames = q.contains("frames") ? count(q, "frames", 100000) : 1;
+                const bool advance = q.value("advance", false);
+                const auto run = [&](std::uint32_t n) {
+                    for (std::uint32_t i = 0; i < n; ++i) {
+                        applyPad(menu, controller.update(pad, seconds, navigation(menu)));
+                        if (advance) {
+                            menu.advance(seconds);
+                        }
+                    }
+                };
+                for (const auto& [name, held] : q.value("buttons", Json::object()).items()) {
+                    pad.buttons[std::size_t(padButton(name))] = held.get<bool>();
+                }
+                const auto stick = [&](const char* key, float& x, float& y) {
+                    if (q.contains(key)) {
+                        x = std::clamp(q.at(key).at(0).get<float>(), -1.f, 1.f);
+                        y = std::clamp(q.at(key).at(1).get<float>(), -1.f, 1.f);
+                    }
+                };
+                stick("left_stick", pad.leftX, pad.leftY);
+                stick("right_stick", pad.rightX, pad.rightY);
+                if (q.contains("tap")) {
+                    const auto button = std::size_t(padButton(q.at("tap").get<std::string>()));
+                    pad.buttons[button] = true;
+                    run(1);
+                    pad.buttons[button] = false;
+                }
+                run(frames);
+                draw = true;
+            } else if (cmd == "controller") {
+                result = controllerJson(controller, navigation(menu));
             } else if (cmd == "capture") {
                 auto path = std::filesystem::path(q.at("path").get<std::string>());
                 if (path.extension() != ".bmp") {
                     throw std::runtime_error("capture_requires_bmp_extension");
+                }
+                if (q.value("controller_overlay", false)) {
+                    // The frame as a pad player sees it: no arrow pointer
+                    // under the focus, then brackets, prompts and help.
+                    ftl::pointerHidden = controller.hidesPointer();
+                    menu.render();
+                    ftl::pointerHidden = false;
+                    controller.draw(renderer);
+                    renderer.present();
+                    stale = true;
                 }
                 renderer.capture(path);
                 result = {{"path", std::filesystem::absolute(path).string()},
@@ -459,6 +624,9 @@ int automation(ftl::Renderer& renderer,
                     refresh();
                 }
                 result = menu.state();
+                if (cmd == "pad") {
+                    result["controller"] = controllerJson(controller, navigation(menu));
+                }
                 if (!devResult.is_null()) {
                     result["dev_result"] = devResult;
                 }
@@ -735,9 +903,14 @@ int main(int argc, char** argv) {
         // Avoid opening the console's software keyboard over the game.
         SDL_StartTextInput(renderer.window());
 #endif
-        ftl::GamepadCursor gamepad;
+        ftl::GamepadDevice gamepad;
         gamepad.init();
-        gamepad.targetSource([&] { return snapTargets(menu); });
+#if defined(__vita__) || defined(__SWITCH__)
+        constexpr bool padFirst = true;
+#else
+        constexpr bool padFirst = false;
+#endif
+        ftl::Controller controller(gamepad.style(), padFirst);
         ftl::PerfOverlay perfOverlay;
 #ifdef __vita__
         std::ostringstream samples;
@@ -761,14 +934,13 @@ int main(int argc, char** argv) {
         while (!menu.quitting()) {
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
+                gamepad.handleEvent(event);
                 if (event.type == SDL_EVENT_MOUSE_MOTION) {
                     const auto p = renderer.logical(event.motion.x, event.motion.y);
-                    gamepad.handleEvent(event, p.x, p.y);
+                    controller.pointerActivity(p.x, p.y);
                 } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                     const auto p = renderer.logical(event.button.x, event.button.y);
-                    gamepad.handleEvent(event, p.x, p.y);
-                } else {
-                    gamepad.handleEvent(event, 0, 0);
+                    controller.pointerActivity(p.x, p.y);
                 }
                 if (event.type == SDL_EVENT_QUIT) {
                     if (menu.requestExit()) {
@@ -912,31 +1084,29 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-            for (const auto& action : gamepad.update(double(SDL_GetTicksNS() - previous) / 1e9)) {
-                using Type = ftl::GamepadAction::Type;
-                switch (action.type) {
-                case Type::Move:
-                    menu.move(action.x, action.y);
-                    break;
-                case Type::LeftDown:
+            for (const auto& touch : gamepad.pollTouch()) {
+                controller.pointerActivity(touch.x, touch.y);
+                if (touch.type == ftl::TouchAction::Type::Down) {
                     physicalReleaseAt = 0;
-                    menu.move(action.x, action.y);
-                    menu.modifier(action.shift);
-                    menu.pointerDown(action.x, action.y);
-                    break;
-                case Type::LeftUp:
-                    menu.pointerUp(action.x, action.y);
-                    break;
-                case Type::RightClick:
-                    menu.rightClick(action.x, action.y);
-                    break;
-                case Type::KeyDown:
-                    menu.key(action.key);
-                    break;
-                case Type::KeyUp:
-                    menu.keyUp(action.key);
-                    break;
+                    menu.move(touch.x, touch.y);
+                    menu.modifier(false);
+                    menu.pointerDown(touch.x, touch.y);
+                } else if (touch.type == ftl::TouchAction::Type::Up) {
+                    menu.pointerUp(touch.x, touch.y);
+                } else {
+                    menu.move(touch.x, touch.y);
                 }
+            }
+            if (gamepad.connected() || controller.leftHeld()) {
+                controller.style(gamepad.style());
+                const auto actions = controller.update(
+                    gamepad.read(), double(SDL_GetTicksNS() - previous) / 1e9, navigation(menu));
+                for (const auto& action : actions) {
+                    if (action.type == ftl::PadAction::Type::LeftDown) {
+                        physicalReleaseAt = 0;
+                    }
+                }
+                applyPad(menu, actions);
             }
             // Recover a missed platform mouse-up without dropping equipment at
             // an unrelated coordinate. Normal release still owns valid swaps.
@@ -945,7 +1115,7 @@ int main(int argc, char** argv) {
             // is still in flight. Only a release that persists with no queued
             // mouse-up is treated as lost.
             // A held gamepad confirm button counts as a held left button.
-            if (gamepad.leftHeld() ||
+            if (controller.leftHeld() || gamepad.touchHeld() ||
                 (SDL_GetGlobalMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0) {
                 physicalReleaseAt = 0;
             } else if (physicalReleaseAt == 0) {
@@ -1009,15 +1179,17 @@ int main(int argc, char** argv) {
             }
             activeAtPrevious = activeAfter;
             previous = now;
-            if (gamepad.takePerfToggle()) {
+            if (controller.takePerfToggle()) {
                 perfOverlay.toggle();
             }
             // Upload artwork the prefetch worker has decoded, a little per frame.
             renderer.pumpPrefetch(2);
             const auto drawStarted = SDL_GetTicksNS();
             menu.renderBoundary();
+            ftl::pointerHidden = controller.hidesPointer();
             menu.render();
-            gamepad.drawOverlay(renderer);
+            ftl::pointerHidden = false;
+            controller.draw(renderer);
             perfOverlay.draw(renderer);
             const auto drawFinished = SDL_GetTicksNS();
             renderer.present();

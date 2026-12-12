@@ -1468,3 +1468,121 @@ void Run::storeClick(float x, float y) {
     }
 }
 } // namespace ftl
+
+namespace ftl {
+void Run::storeNavigation(NavScreen& screen) const {
+    // The boxes storeClick and storeHoverSoundTarget test. Items the player
+    // cannot afford stay focusable so their descriptions can be read.
+    const auto add = [&](std::string id, Rect rect, std::uint16_t flags = 0) -> NavItem& {
+        NavItem value;
+        value.id = std::move(id);
+        value.rect = rect;
+        value.flags = flags;
+        screen.items.push_back(std::move(value));
+        return screen.items.back();
+    };
+    screen.back = {NavBack::Kind::Key, "Escape"};
+    screen.backLabel = "Leave";
+    if (pendingStoreOffer_ >= 0) {
+        const auto& offer =
+            stores_.at(graph_.current()).at(static_cast<std::size_t>(pendingStoreOffer_));
+        const int id = storeIndex(std::string_view(offer.item).substr(7));
+        const auto message = texts_.get(id == 5 && system(13)   ? "confirm_buy_medbay"
+                                        : id == 13 && system(5) ? "confirm_buy_clonebay"
+                                                                : "confirm_buy_last_system",
+                                        locale_);
+        const auto layout = confirmationLayout(renderer_,
+                                               message,
+                                               texts_.get("confirm_yes", locale_),
+                                               texts_.get("confirm_no", locale_),
+                                               locale_ == "zh-Hans");
+        add("store:confirm", layout.yes);
+        add("store:cancel", layout.no);
+        screen.key = "run:store:confirm";
+        screen.initial = "store:cancel";
+        screen.noRestore = true;
+        screen.back = {NavBack::Kind::Semantic, "store:cancel"};
+        screen.backLabel = "Cancel";
+        return;
+    }
+    const float offset = std::max(283.f, managementPanelX()) - 340;
+    const auto shifted = [&](Rect r) {
+        return Rect{r.x + offset, r.y, r.w, r.h};
+    };
+    const auto closeLabel = texts_.get("button_close", locale_);
+    const auto bounds = renderer_.bounds(localizedFont(63, closeLabel), closeLabel, textScale(63));
+    const float closeWidth = std::max(103.f, std::round(bounds.second - bounds.first) + 6);
+    add("store:buy", shifted({345, 92, 150, 36}), storeSelling_ ? 0 : NavItem::NoConfirm);
+    add("store:sell", shifted({508, 92, 159, 36}), storeSelling_ ? NavItem::NoConfirm : 0);
+    screen.tabPrevious = "store:buy";
+    screen.tabNext = "store:sell";
+    screen.tabLabel = "Buy / sell";
+    const auto found = stores_.find(graph_.current());
+    if (storeSelling_) {
+        screen.key = "run:store:sell";
+        inventoryNavigation(screen);
+        const float inventoryOffset = std::max(283.f, managementPanelX()) - 334;
+        add("store:sell_zone",
+            {59 + inventoryOffset, 185, 260, 199},
+            NavItem::DropTarget | NavItem::NoConfirm);
+        add("store:close", shifted({911 - closeWidth, 555, closeWidth, 32}));
+        screen.initial = "store:sell";
+        return;
+    }
+    screen.key = "run:store:buy:" + std::to_string(panelPage_);
+    if (found != stores_.end() && found->second.size() > 10) {
+        add("store:page0", shifted({692, 96, 118, 32}), panelPage_ == 0 ? NavItem::NoConfirm : 0);
+        add("store:page1", shifted({810, 96, 118, 32}), panelPage_ == 1 ? NavItem::NoConfirm : 0);
+    }
+    const auto buttons = storeButtons();
+    const auto state = [&](const std::string& target) {
+        for (const auto& button : buttons) {
+            if (button.target == target) {
+                return button.enabled ? 1 : 0;
+            }
+        }
+        return -1;
+    };
+    for (int i = 0; i < 4; ++i) {
+        const float rowY = i == 3 ? 376.f : 168.f + static_cast<float>(i == 2 ? 99 : i * 50);
+        const auto target = "buy:" + std::to_string(i);
+        if (const int enabled = state(target); enabled >= 0) {
+            add(target, shifted({358, rowY, 169, 43}), enabled ? 0 : NavItem::NoConfirm).label =
+                "Buy";
+        }
+    }
+    if (const int enabled = state("store:repair_all"); enabled >= 0) {
+        add("store:repair_all", shifted({358, 431, 160, 50}), enabled ? 0 : NavItem::NoConfirm)
+            .label = "Repair";
+    }
+    if (found != stores_.end()) {
+        for (int row = 0; row < 2; ++row) {
+            const int start = 4 + (panelPage_ * 2 + row) * 3;
+            if (start >= static_cast<int>(found->second.size())) {
+                break;
+            }
+            const auto& item = found->second[start].item;
+            const bool wide = item.starts_with("system:") ||
+                              (!item.starts_with("crew:") && item != "unavailable" &&
+                               catalog_.equipment(item).kind == "aug");
+            for (int slot = 0; slot < 3; ++slot) {
+                if (start + slot >= static_cast<int>(found->second.size())) {
+                    break;
+                }
+                const Rect rect = wide ? Rect{543, 168.f + row * 209.f + slot * 53.f, 380, 50}
+                                       : Rect{548.f + slot * 125.f, 188.f + row * 209.f, 109, 110};
+                const auto target = "buy:" + std::to_string(start + slot);
+                const int enabled = state(target);
+                add(target, shifted(rect), enabled > 0 ? 0 : NavItem::NoConfirm).label = "Buy";
+                if (screen.initial.empty()) {
+                    screen.initial = target;
+                }
+            }
+        }
+    }
+    add("store:close", shifted({911 - closeWidth, 555, closeWidth, 32}));
+    if (screen.initial.empty()) {
+        screen.initial = "store:close";
+    }
+}
+} // namespace ftl

@@ -3286,3 +3286,209 @@ void Run::voyageRender() {
     text(voyageMessage_, 260, 609, 9);
 }
 } // namespace ftl
+
+namespace ftl {
+void Run::voyageNavigation(NavScreen& screen) const {
+    // The rectangles voyageClick tests, layer by layer.
+    const auto add = [&](std::string id, Rect rect, std::uint16_t flags = 0) -> NavItem& {
+        NavItem value;
+        value.id = std::move(id);
+        value.rect = rect;
+        value.flags = flags;
+        screen.items.push_back(std::move(value));
+        return screen.items.back();
+    };
+    screen.key = "run:panel:" + panel_;
+    screen.back = {NavBack::Kind::Key, "Escape"};
+    if (panel_ == "pause") {
+        const auto rect = pauseMenuRect();
+        const auto buttons = voyageButtons();
+        constexpr std::array<int, 7> offsets{18, 69, 106, 143, 180, 217, 254};
+        for (std::size_t index = 0; index < buttons.size() && index < offsets.size(); ++index) {
+            if (buttons[index].enabled) {
+                add(buttons[index].target,
+                    {rect.x + 17, rect.y + offsets[index], rect.w - 34, 24});
+            }
+        }
+        screen.initial = "pause:continue";
+        screen.backLabel = "Resume";
+        screen.startClosesPause = true;
+        screen.prompts = NavScreen::Prompts::BottomCenter;
+        return;
+    }
+    if (panel_.starts_with("pause_confirm:")) {
+        const auto layout = crewConfirmationLayout(renderer_,
+                                                   texts_.get("confirm_end_game", locale_),
+                                                   texts_.get("confirm_yes", locale_),
+                                                   texts_.get("confirm_no", locale_),
+                                                   locale_ == "zh-Hans");
+        const float fx = 640 + (tutorialOwned_ ? 150 : 0) - layout.width / 2;
+        const float fy = std::floor(
+            (720 - (renderer_.image("img/confirm_window.png").h + layout.height - 22)) / 2);
+        const float by = fy + layout.height + 28;
+        add("pause:yes", {fx + layout.yesX, by, layout.yesWidth, 24});
+        add("pause:no", {fx + layout.noX, by, layout.noWidth, 24});
+        screen.initial = "pause:no";
+        screen.noRestore = true;
+        screen.back = {NavBack::Kind::Semantic, "pause:no"};
+        screen.backLabel = "Cancel";
+        screen.prompts = NavScreen::Prompts::BottomCenter;
+        return;
+    }
+    if (panel_ == "sector") {
+        const auto& nodes = sectorGraph_.nodes();
+        const auto& choices = sectorGraph_.current().neighbors;
+        for (std::size_t choice = 0; choice < choices.size(); ++choice) {
+            add("sector:" + std::to_string(choice),
+                sectorNameRect(renderer_,
+                               nodes[std::size_t(choices[choice])],
+                               choice,
+                               locale_ == "zh-Hans"))
+                .label = "Choose";
+        }
+        add("sector:cancel",
+            sectorCancelRect(renderer_, texts_.get("button_cancel", locale_), locale_ == "zh-Hans"));
+        screen.initial = "sector:0";
+        screen.noRestore = true;
+        screen.confirmDelay = .3;
+        screen.backLabel = "Star map";
+        return;
+    }
+    if (panel_ == "crew" && dismissCrew_ != -1) {
+        const auto living = crewRoster();
+        const int display =
+            dismissCrew_ == -2
+                ? static_cast<int>(living.size())
+                : static_cast<int>(
+                      std::ranges::find(living, static_cast<std::size_t>(dismissCrew_)) -
+                      living.begin());
+        const float popupX =
+            managementPanelX() + 28.f + static_cast<float>(display % 3) * 170.f +
+            (display >= 6 && !enemy_.rewardCrewPending && living.size() <= 8 ? 86.f : 0.f);
+        const float popupY = 266.f + static_cast<float>(display / 3) * 133.f;
+        const auto layout = crewConfirmationLayout(renderer_,
+                                                   texts_.get("confirm_dismiss", locale_),
+                                                   texts_.get("confirm_yes", locale_),
+                                                   texts_.get("confirm_no", locale_),
+                                                   locale_ == "zh-Hans");
+        const float buttonY = popupY - 7 + layout.height + 28;
+        add("dismiss:confirm", {popupX - 7 + layout.yesX, buttonY, layout.yesWidth, 24});
+        add("dismiss:cancel", {popupX - 7 + layout.noX, buttonY, layout.noWidth, 24});
+        screen.key = "run:panel:crew:dismiss";
+        screen.initial = "dismiss:cancel";
+        screen.noRestore = true;
+        screen.back = {NavBack::Kind::Semantic, "dismiss:cancel"};
+        screen.backLabel = "Cancel";
+        return;
+    }
+    const bool shipPanel = panel_ == "upgrades" || panel_ == "crew" || panel_ == "equipment";
+    if (shipPanel && renameCrew_ != -1) {
+        // Typing a name (desktop): any click commits it.
+        screen.key = "run:panel:crew:rename";
+        screen.passive = true;
+        screen.back = {NavBack::Kind::Key, "Enter"};
+        screen.backLabel = "Done";
+        return;
+    }
+    if (shipPanel) {
+        const float paneX = managementPanelX();
+        const bool locked = tutorialBlocksPanelAccept();
+        if (!locked) {
+            const std::array<std::pair<const char*, Rect>, 3> tabs{
+                std::pair{"upgrades", Rect{paneX + 5, 85, 89, 38}},
+                std::pair{"crew", Rect{paneX + 97, 85, 97, 38}},
+                std::pair{"equipment", Rect{paneX + 197, 85, 103, 38}}};
+            for (std::size_t i = 0; i < tabs.size(); ++i) {
+                const auto& [name, rect] = tabs[i];
+                add("panel:" + std::string(name), rect, panel_ == name ? NavItem::NoConfirm : 0);
+                if (panel_ == name) {
+                    screen.tabPrevious = "panel:" + std::string(tabs[(i + 2) % 3].first);
+                    screen.tabNext = "panel:" + std::string(tabs[(i + 1) % 3].first);
+                }
+            }
+            screen.tabLabel = "Tab";
+            if (panel_ != "crew" || crewRoster().size() <= std::size_t(devCrewLimit_)) {
+                add("panel:close", {paneX + 436, 556, 132, 32}).label =
+                    panel_ == "upgrades" ? "Accept" : "Close";
+            }
+        } else {
+            screen.back = {};
+        }
+        screen.backLabel = panel_ == "upgrades" ? "Accept" : "Close";
+        if (panel_ == "upgrades") {
+            if (!upgradePurchases_.empty()) {
+                add("upgrade:undo", {paneX + 33, 556, 97, 32});
+            }
+            int slot = 0;
+            for (int id : upgradeOrder) {
+                if (!system(id)) {
+                    continue;
+                }
+                auto& value = add("upgrade:" + std::to_string(id),
+                                  {paneX + 39.f + slot * 66.f, 200, 66, 150},
+                                  NavItem::Secondary);
+                value.label = "Upgrade";
+                value.secondaryLabel = "Undo";
+                if (screen.initial.empty()) {
+                    screen.initial = value.id;
+                }
+                if (++slot == 8) {
+                    break;
+                }
+            }
+            for (int id : {6, 7, 8, 12}) {
+                if (system(id)) {
+                    auto& value = add("upgrade:" + std::to_string(id),
+                                      {paneX + 16.f + (id == 12 ? 3 : id - 6) * 66.f, 415, 66, 113},
+                                      NavItem::Secondary);
+                    value.label = "Upgrade";
+                    value.secondaryLabel = "Undo";
+                }
+            }
+            auto& reactor =
+                add("upgrade:reactor", {paneX + 305, 412, 272, 113}, NavItem::Secondary);
+            reactor.label = "Upgrade";
+            reactor.secondaryLabel = "Undo";
+            return;
+        }
+        if (panel_ == "crew") {
+            const auto living = crewRoster();
+            for (std::size_t i = 0; i < living.size() + (enemy_.rewardCrewPending ? 1 : 0) && i < 9;
+                 ++i) {
+                const bool pending = i == living.size();
+                const auto id = pending ? std::string("new") : std::to_string(living[i]);
+                const float cx =
+                    paneX + 75.f + static_cast<float>(i % 3) * 170.f +
+                    (i >= 6 && !enemy_.rewardCrewPending && living.size() <= 8 ? 86.f : 0.f);
+                const float cy = 173.f + static_cast<float>(i / 3) * 133.f;
+#if !defined(__vita__) && !defined(__SWITCH__)
+                add("rename:" + id, {cx - 25, cy + 43, 150, 23}).label = "Rename";
+#endif
+                add("dismiss:" + id, {cx, cy + 67, 100, 23}).label = "Dismiss";
+            }
+            screen.initial = "panel:crew";
+            return;
+        }
+        inventoryNavigation(screen);
+        screen.initial = "panel:equipment";
+        return;
+    }
+    // Text lists ("abilities"): rows, paging and close, as voyageClick.
+    add("panel:close", {1010, 90, 65, 35});
+    const auto buttons = voyageButtons();
+    for (int row = 0; row < 10; ++row) {
+        const auto index =
+            static_cast<std::size_t>(panelPage_) * 10 + static_cast<std::size_t>(row);
+        if (index < buttons.size() && buttons[index].enabled) {
+            add(buttons[index].target, {260, 160.f + 38.f * row, 760, 34});
+        }
+    }
+    const int pages = std::max(1, (static_cast<int>(buttons.size()) + 9) / 10);
+    if (pages > 1) {
+        screen.tabPrevious = "panel_previous";
+        screen.tabNext = "panel_next";
+        screen.tabLabel = "Page";
+        screen.key += ":" + std::to_string(panelPage_);
+    }
+}
+} // namespace ftl

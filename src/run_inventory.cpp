@@ -1044,3 +1044,53 @@ void Run::eraseInventorySlot(const std::string& kind, int denseIndex) {
     (void)denseIndex;
 }
 } // namespace ftl
+
+namespace ftl {
+void Run::inventoryNavigation(NavScreen& screen) const {
+    // Equipment slots as inventoryPointerDown and inventoryPointerUp test
+    // them: filled slots pick up, every slot takes a drop.
+    const float offset =
+        (panel_ == "store" ? std::max(283.f, managementPanelX()) : managementPanelX()) - 334;
+    const auto add = [&](std::string id, Rect rect, bool filled) {
+        NavItem value;
+        value.id = std::move(id);
+        value.rect = rect;
+        value.flags = NavItem::DropTarget | (filled ? NavItem::Draggable : NavItem::NoConfirm);
+        value.label = "Pick up";
+        screen.items.push_back(std::move(value));
+    };
+    for (const auto& kind : {"weapon", "drone", "augment", "cargo"}) {
+        const std::string_view name = kind;
+        const auto& items = name == "weapon"    ? ship_.weapons
+                            : name == "drone"   ? ship_.drones
+                            : name == "augment" ? ship_.augments
+                                                : cargo_;
+        const int limit = name == "weapon"    ? ship_.weaponSlots
+                          : name == "drone"   ? ship_.droneSlots
+                          : name == "augment" ? 3
+                                              : 4;
+        for (int i = 0; i < limit; ++i) {
+            const float sx = name == "cargo"     ? 364.f + offset + 130.f * (i % 2)
+                             : name == "augment" ? 664.f + offset
+                                                 : 397.f + offset + 58.f * (4 - limit) + 117.f * i;
+            const float sy = name == "cargo"    ? 378.f + 80.f * (i / 2)
+                             : name == "weapon" ? 155.f
+                             : name == "drone"  ? 265.f
+                                                : 378.f + 60.f * i;
+            const int dense =
+                name == "weapon" || name == "drone" ? logicalArmamentIndex(kind, i) : i;
+            const bool filled = dense >= 0 && dense < static_cast<int>(items.size()) &&
+                                !items[static_cast<std::size_t>(dense)].empty();
+            add("slot:" + std::string(kind) + ":" + std::to_string(i),
+                {sx, sy, name == "augment" ? 250.f : 109.f, name == "augment" ? 55.f : 76.f},
+                filled);
+        }
+    }
+    if (!overflowEquipment_.empty()) {
+        add("slot:overflow", inventoryOverflowRect(false), true);
+    }
+    if (!overflowAugment_.empty()) {
+        add("slot:overflow_aug", inventoryOverflowRect(true), true);
+    }
+}
+} // namespace ftl
