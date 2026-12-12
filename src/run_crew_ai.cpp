@@ -46,6 +46,11 @@ private:
     std::vector<bool> breachedRooms_;
     std::vector<CrewTask> desiredTasks_;
     std::vector<CrewTask> bonusTasks_;
+    // Topology and oxygen stay fixed for a pass. Door open states can
+    // change during task assignment and are always read live.
+    std::vector<int> doorCounts_;
+    bool hasAirlocks_ = false;
+    mutable int oxygenPercent_ = -1;
 
     // --- ship queries ----------------------------------------------------
     const ShipDefinition& layout() const {
@@ -87,15 +92,15 @@ private:
     }
 
     int doorCount(int room) const {
-        // ShipGraph::DoorCount 0x459110: vDoorList doors per room (OnInit 0x45b430).
-        return int(std::ranges::count_if(layout().doors, [room](const DoorDefinition& door) {
-            return door.roomB != -1 && (door.roomA == room || door.roomB == room);
-        }));
+        return room >= 0 && room < roomCount() ? doorCounts_[room] : 0;
     }
 
     std::vector<int> roomAirlocks(int room) const {
         // Ship::GetRoomAirlocks 0x483c60 walks vOuterAirlocks for iRoom1 == room.
         std::vector<int> result;
+        if (!hasAirlocks_) {
+            return result;
+        }
         for (const auto& door : layout().doors) {
             if (door.roomB == -1 && door.roomA == room) {
                 result.push_back(door.id);
@@ -167,6 +172,9 @@ private:
     }
 
     int oxygenPercentage() const {
+        if (oxygenPercent_ >= 0) {
+            return oxygenPercent_;
+        }
         // ShipManager::GetOxygenPercentage 0x494ee0: OxygenSystem::fTotalOxygen is
         // the clamped room sum over 100 per room (OxygenSystem::OnLoop 0x607670).
         if (!systemById(2) || roomCount() == 0) {
@@ -176,7 +184,8 @@ private:
         for (const auto& shape : layout().rooms) {
             total += std::clamp(oxygenLevel(shape.id), 0.f, 100.f);
         }
-        return int(std::round(100.f * (total / float(100 * roomCount()))));
+        oxygenPercent_ = int(std::round(100.f * (total / float(100 * roomCount()))));
+        return oxygenPercent_;
     }
 
     int fireCount(int room) const {
@@ -998,15 +1007,12 @@ int CrewAiPass::prioritizeTask(const CrewTask& wanted, int crewId) const {
             }
         }
     }
-    const auto* inRoom = [&]() -> const RunSystem* {
+    const auto rank = [&](int base, int fallback) {
         const auto& list = systems();
-        const auto found = std::ranges::find(list, wanted.room, [](const RunSystem& sys) {
+        const auto inRoom = std::ranges::find(list, wanted.room, [](const RunSystem& sys) {
             return sys.definition.room;
         });
-        return found == list.end() ? nullptr : &*found;
-    }();
-    const auto rank = [&](int base, int fallback) {
-        if (!inRoom) {
+        if (inRoom == list.end()) {
             return fallback;
         }
         switch (inRoom->definition.id) {
@@ -1159,12 +1165,13 @@ bool CrewAiPass::attemptToAssign(const CrewTask& wanted) {
             continue;
         }
         const int id = int(index);
-        if (prioritizeTask(current, id) < prioritizeTask(wanted, id)) {
+        const int priority = prioritizeTask(current, id);
+        if (priority < prioritizeTask(wanted, id)) {
             continue;
         }
-        if (crewId == -1 || prioritizeTask(current, id) > taskValue) {
+        if (crewId == -1 || priority > taskValue) {
             crewId = id;
-            taskValue = prioritizeTask(current, id);
+            taskValue = priority;
         }
         const bool roomTask = (current.taskId >= 1 && current.taskId <= 3) || current.taskId == 7;
         if (roomTask && current.room == wanted.room) {
@@ -1331,6 +1338,19 @@ void CrewAiPass::updateIntruders() {
 
 void CrewAiPass::onLoop() {
     // CrewAI::OnLoop 0x605270.
+    doorCounts_.resize(layout().rooms.size());
+    for (const auto& door : layout().doors) {
+        if (door.roomB == -1) {
+            hasAirlocks_ = true;
+            continue;
+        }
+        if (door.roomA >= 0 && door.roomA < roomCount()) {
+            ++doorCounts_[door.roomA];
+        }
+        if (door.roomB >= 0 && door.roomB < roomCount() && door.roomB != door.roomA) {
+            ++doorCounts_[door.roomB];
+        }
+    }
     crewList_.clear();
     const auto add = [&](RunCrew& crew, int owner) {
         crewList_.push_back({&crew, nullptr, owner, crew.physicalCrewOrder});
