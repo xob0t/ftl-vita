@@ -17,6 +17,7 @@
 #include <stdexcept>
 
 #ifdef __vita__
+#include <fstream>
 #include <psp2/io/stat.h>
 extern "C" {
 // Leave space outside newlib for GXM's pools and texture spillover.
@@ -512,6 +513,12 @@ int main(int argc, char** argv) {
     int width = 1280;
     int height = 720;
     try {
+#ifdef __vita__
+        // The console has no command line. This opt-in test uses the same
+        // non-persistent fixture as --start-combat on desktop.
+        const bool benchmark = std::ifstream("ux0:data/ftl/benchmark").good();
+        startCombat = benchmark;
+#endif
         for (int i = 1; i < argc; ++i) {
             std::string_view arg = argv[i];
             if (arg == "--automation-stdio") {
@@ -648,6 +655,12 @@ int main(int argc, char** argv) {
         }
         if (startCombat) {
             menu.startCombat();
+#ifdef __vita__
+            if (benchmark) {
+                menu.key("Space");
+                menu.keyUp("Space");
+            }
+#endif
         }
         auto saveSettings = [&] {
             if (persist) {
@@ -709,6 +722,16 @@ int main(int argc, char** argv) {
         gamepad.init();
         gamepad.targetSource([&] { return snapTargets(menu); });
         ftl::PerfOverlay perfOverlay;
+#ifdef __vita__
+        std::ostringstream samples;
+        if (benchmark) {
+            std::filesystem::remove("ux0:data/ftl/frames.csv");
+            samples << "seconds,frames,fps,update_ms,draw_ms,present_ms,worst_ms,over_25ms,active\n";
+        }
+        int samplesLeft = benchmark ? 30 : 0;
+        double updateTotal = 0, drawTotal = 0, presentTotal = 0, worst = 0;
+        unsigned slowFrames = 0;
+#endif
         auto lastPresent = SDL_GetTicksNS();
         renderer.prefetchImages();
         auto previous = SDL_GetTicksNS();
@@ -983,6 +1006,16 @@ int main(int argc, char** argv) {
             renderer.present();
             {
                 const auto presented = SDL_GetTicksNS();
+#ifdef __vita__
+                if (samplesLeft) {
+                    updateTotal += double(updateFinished - updateStarted) / 1e6;
+                    drawTotal += double(drawFinished - drawStarted) / 1e6;
+                    presentTotal += double(presented - drawFinished) / 1e6;
+                    const double ms = double(presented - lastPresent) / 1e6;
+                    worst = std::max(worst, ms);
+                    slowFrames += ms > 25;
+                }
+#endif
                 perfOverlay.frame(double(presented - lastPresent) / 1e6,
                                   double(updateFinished - updateStarted) / 1e6,
                                   double(drawFinished - drawStarted) / 1e6);
@@ -996,6 +1029,22 @@ int main(int argc, char** argv) {
                 double(presentedAt - presentationSampleStarted) / 1e9;
             if (presentationSeconds >= 1) {
                 presentingFps = double(presentedFrames) / presentationSeconds;
+#ifdef __vita__
+                if (samplesLeft) {
+                    samples
+                        << SDL_GetTicks() / 1000. << ',' << presentedFrames << ',' << presentingFps
+                        << ',' << updateTotal / presentedFrames << ',' << drawTotal / presentedFrames
+                        << ',' << presentTotal / presentedFrames << ',' << worst << ',' << slowFrames
+                        << ',' << activeAfter << '\n';
+                    updateTotal = drawTotal = presentTotal = worst = 0;
+                    slowFrames = 0;
+                    // Opening a file on the memory card costs a frame.
+                    // Keep I/O out of the measured interval.
+                    if (--samplesLeft == 0) {
+                        std::ofstream("ux0:data/ftl/frames.csv") << samples.str();
+                    }
+                }
+#endif
                 presentedFrames = 0;
                 presentationSampleStarted = presentedAt;
                 updateTitle();
