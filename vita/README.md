@@ -80,7 +80,7 @@ On a physical Vita at 444/222/166 MHz, the packaged build at `a7a7050` took 2.33
 The following 28.03 seconds of active combat averaged 59.94 FPS over 1,680 presentations. The longest frame took 20.63 ms, with zero frames above 25 ms.
 At the end of the run the game reported 22.3 MiB of textures and 65.5 MiB of heap. This fixture skips the ordinary first-launch menu and loads a single encounter, so memory use can be higher in a full run.
 
-### Sector 8 results
+### Sector 8 baseline
 
 The physical Vita ran each phase once at 444/222/166 MHz with audio enabled and the in-game overlay off. The first combat frame took 2.65–2.70 seconds, followed by a catch-up frame of 704–737 ms. All 58 subsequent samples per phase reported an active gameplay clock. Average FPS is total presentations divided by elapsed time. The low is the slowest roughly one-second sample. Memory figures are end-of-test readings.
 
@@ -90,9 +90,29 @@ The physical Vita ran each phase once at 444/222/166 MHz with audio enabled and 
 | 2 | 1,800 | 30.4 | 10.8 | 103 ms | 1,475 | 82.4 MiB | 25.7 MiB |
 | 3 | 2,496 | 42.4 | 33.6 | 223 ms | 848 | 85.1 MiB | 27.6 MiB |
 
-Phase 2 averaged 15.3 ms of simulation, 15.4 ms of drawing and 0.9 ms of presentation per frame. Phases 1 and 2 both slowed sharply around 17, 36 and 56 seconds after warm-up. Profile the shared beam effect first. The shield-clipped path in `Renderer::laser` rasterizes a bounding rectangle on the CPU and uploads a new texture each frame. The timing data alone cannot attribute the drops to a specific function.
+Phase 2 averaged 15.3 ms of simulation, 15.4 ms of drawing and 0.9 ms of presentation per frame. Phases 1 and 2 both slowed sharply around 17, 36 and 56 seconds after warm-up.
 
 Phase 3 includes a 223 ms frame in the last sample, when the Kestrel reached zero hull. The game stayed running and reported no audio failures across all three tests.
+
+### Vita combat optimizations
+
+The Vita renderer now clips beams against shields in one-pixel strips and sends the triangles to GXM. The shield edge is piecewise linear at that spacing. Software rendering still uses the per-pixel mask. The Vita build also batches wall rectangles by ship, caches image lookups for the current language, and prefetches common combat effects and status indicators.
+
+Crew AI reuses room connectivity counts and oxygen totals within each pass. Crew and slot checks discard irrelevant drones before querying their blueprints. The Vita build reuses up to 1.02 MiB of small allocation payloads, and tracks mapped SDL gamepad events between full reads on connection, focus gain and remapping. The simulation rate and the number of surge drones are unchanged.
+
+The Vita build uses `-O3` on hot paths. Keep `-fno-tree-vectorize` on `run_combat.cpp` with GCC 15.2. The vectorized build repeatedly crashed in `Run::advanceCombatAi` during phase 2. A hardware dump showed a load through a null pointer before the loop's empty-range check.
+
+### Sector 8 after optimization
+
+Build `d7214d6` ran all three phases on the same physical Vita at 444/222/166 MHz with audio on and the overlay off. Each phase ran independently. All 58 samples after loading and catch-up had an active gameplay clock. The last two columns give the longest frames in the two excluded samples. No audio failures were reported.
+
+| Phase | Frames | Average FPS | Low FPS | Worst frame | Frames over 25 ms | Heap | Textures | Load | Catch-up |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3,480 | 59.94 | 59.93 | 24.69 ms | 0 | 86.2 MiB | 28.2 MiB | 2.59 s | 466 ms |
+| 2 | 3,480 | 59.93 | 59.47 | 25.27 ms | 1 | 83.1 MiB | 27.3 MiB | 2.56 s | 436 ms |
+| 3 | 3,480 | 59.94 | 59.94 | 21.05 ms | 0 | 86.3 MiB | 27.2 MiB | 2.54 s | 417 ms |
+
+Phase 2 averaged 3.76 ms of simulation, 7.05 ms of drawing and 5.58 ms of presentation per frame, including the display wait. The 25.27 ms frame occurred in the first measured second. Phase 3 ended with one hull point left. Its timed window did not include the destruction sequence seen in the baseline. These figures characterize active combat in the seeded encounters, and exclude the rest of the campaign.
 
 ### Remaining tests
 
