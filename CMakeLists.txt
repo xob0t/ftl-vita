@@ -101,7 +101,7 @@ if(VITA)
   # Optimize the per-tick simulation and draw paths for the Vita CPU.
   # Keep the large serialization and setup code size-optimized.
   set_source_files_properties(
-    src/run.cpp src/run_control.cpp src/run_combat.cpp src/run_drones.cpp
+    src/blueprints.cpp src/run.cpp src/run_control.cpp src/run_combat.cpp src/run_drones.cpp
     src/run_advanced.cpp src/run_crew_ai.cpp src/run_render.cpp
     src/run_combat_render.cpp src/ship_render.cpp src/render.cpp src/run_content_combat.cpp
     PROPERTIES COMPILE_OPTIONS "-O3;-mtune=cortex-a9")
