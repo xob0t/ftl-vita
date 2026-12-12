@@ -397,6 +397,9 @@ void Menu::syncOptions() {
     // Show the controller button for pause; crew hotkeys have no button.
     run_.pauseKeyName("X");
     crewKeys.fill("");
+#elif defined(__vita__)
+    run_.pauseKeyName("Triangle");
+    crewKeys.fill("");
 #endif
     run_.crewKeyNames(std::move(crewKeys));
     std::array<int, 8> weaponLabels;
@@ -417,7 +420,7 @@ void Menu::syncOptions() {
             droneLabels[i] = int(i) + 5;
         }
     }
-#ifdef __SWITCH__
+#if defined(__SWITCH__) || defined(__vita__)
     // Weapons 1-4 are on the D-pad; drones have no button.
     droneLabels.fill(-1);
 #endif

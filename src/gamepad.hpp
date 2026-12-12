@@ -52,7 +52,7 @@ public:
         return pad_ != nullptr;
     }
 
-    // True once after ZL + ZR + right stick click.
+    // True once after ZL + ZR + right stick click, or Select + Start on Vita.
     bool takePerfToggle() {
         return std::exchange(perfToggle_, false);
     }
@@ -71,6 +71,9 @@ private:
     bool help_ = false;
     bool perfToggle_ = false;
     bool perfCombo_ = false;
+#ifdef __vita__
+    bool selectChord_ = false;
+#endif
     bool previous_[SDL_GAMEPAD_BUTTON_COUNT] = {};
     // Snap mode state. Minus tapped toggles the mode, held shows the card.
     bool snap_ = true;

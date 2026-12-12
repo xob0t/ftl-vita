@@ -235,7 +235,12 @@ std::vector<GamepadAction> GamepadCursor::update(double seconds) {
     if (pad_ == nullptr) {
         return actions;
     }
-#ifdef __SWITCH__
+#if defined(__vita__)
+    const auto confirm = SDL_GAMEPAD_BUTTON_SOUTH;
+    const auto cancel = SDL_GAMEPAD_BUTTON_EAST;
+    const auto pause = SDL_GAMEPAD_BUTTON_NORTH;
+    const auto jump = SDL_GAMEPAD_BUTTON_WEST;
+#elif defined(__SWITCH__)
     // sdl3-nx reports Xbox labels for the Joy-Cons, so use Nintendo positions.
     const auto confirm = SDL_GAMEPAD_BUTTON_EAST;
     const auto cancel = SDL_GAMEPAD_BUTTON_SOUTH;
@@ -295,12 +300,36 @@ std::vector<GamepadAction> GamepadCursor::update(double seconds) {
         actions.push_back({GamepadAction::Type::Move, x_, y_, {}});
     }
 
-    // ZL (left trigger) acts as Shift for clicks.
-    const bool shift = SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000;
     bool current[SDL_GAMEPAD_BUTTON_COUNT] = {};
     for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {
         current[button] = SDL_GetGamepadButton(pad_, SDL_GamepadButton(button));
     }
+#ifdef __vita__
+    // Select substitutes for the missing triggers and stick clicks. Keep
+    // swallowing the original button even if Select is released first.
+    const bool shift = current[SDL_GAMEPAD_BUTTON_BACK];
+    auto remap = [&](SDL_GamepadButton from, SDL_GamepadButton to) {
+        current[to] = current[from] && (previous_[to] || (shift && !previous_[from]));
+        current[from] &= !current[to];
+        return current[to];
+    };
+    const bool autofire = remap(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    const bool cloak = remap(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+    if (shift && current[SDL_GAMEPAD_BUTTON_START] && !previous_[SDL_GAMEPAD_BUTTON_START] &&
+        !perfCombo_) {
+        perfToggle_ = true;
+        perfCombo_ = true;
+    }
+    perfCombo_ &= current[SDL_GAMEPAD_BUTTON_START];
+    current[SDL_GAMEPAD_BUTTON_START] &= !perfCombo_;
+    selectChord_ = shift && (selectChord_ || current[confirm] || autofire || cloak || perfCombo_);
+    if (selectChord_) {
+        minusHeld_ = -1;
+        current[SDL_GAMEPAD_BUTTON_BACK] = false;
+    }
+#else
+    const bool shift = SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000;
+#endif
     auto pressed = [&](SDL_GamepadButton button) {
         return button != SDL_GAMEPAD_BUTTON_INVALID && current[button] && !previous_[button];
     };
@@ -315,22 +344,26 @@ std::vector<GamepadAction> GamepadCursor::update(double seconds) {
         leftHeld_ = false;
         actions.push_back({GamepadAction::Type::LeftUp, x_, y_, {}});
     }
+#ifndef __vita__
     // ZL + ZR + right stick click toggles the performance overlay instead of
     // cloaking; the click's release is swallowed too.
     if (pressed(SDL_GAMEPAD_BUTTON_RIGHT_STICK) && shift && boost > 1) {
         perfToggle_ = true;
         perfCombo_ = true;
     }
+#endif
     bool acted = released(confirm);
     if (pressed(cancel)) {
         acted = true;
         actions.push_back({GamepadAction::Type::RightClick, x_, y_, {}});
     }
     for (const auto& binding : keys) {
+#ifndef __vita__
         if (perfCombo_ && binding.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
             perfCombo_ = current[binding.button];
             continue;
         }
+#endif
         if (pressed(binding.button)) {
             acted = true;
             actions.push_back({GamepadAction::Type::KeyDown, x_, y_, binding.key});
@@ -453,6 +486,23 @@ void GamepadCursor::drawOverlay(Renderer& renderer) const {
         {"Right stick", "Move cursor slowly"},
     };
     const Row rows[] = {
+#ifdef __vita__
+        {"Cross", "Click / hold to drag"},
+        {"Circle", "Deselect / cancel / power down"},
+        {"Select + Cross", "Shift-click"},
+        {"Triangle", "Pause"},
+        {"Square", "Jump / star map"},
+        {"L", "Select all crew"},
+        {"R", "Ship upgrades"},
+        {"D-pad up, right, down, left", "Weapons 1, 2, 3, 4"},
+        {"Select + L", "Toggle autofire"},
+        {"Select + R", "Cloak"},
+        {"Select + Start", "FPS / memory display"},
+        {"Start", "Menu"},
+        {"Front screen", "Tap to click, drag to move"},
+        {"Select (tap)", snap_ ? "Switch to free cursor" : "Switch to snap selection"},
+        {"Select (hold)", "This card"},
+#else
         {"ZR (hold)", "Faster cursor"},
         {"A", "Click / hold to drag"},
         {"B", "Deselect / cancel / power down"},
@@ -469,6 +519,7 @@ void GamepadCursor::drawOverlay(Renderer& renderer) const {
         {"Touch screen", "Tap to click, drag to move"},
         {"- (tap)", snap_ ? "Switch to free cursor" : "Switch to snap selection"},
         {"- (hold)", "This card"},
+#endif
     };
     renderer.windowFrame({290, 66, 700, 588});
     renderer.text(font, "CONTROLS", 640, 88, 2, {255, 255, 255, 255}, true);
