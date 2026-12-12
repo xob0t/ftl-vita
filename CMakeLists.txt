@@ -98,6 +98,12 @@ add_executable(FTLRecomp
 target_include_directories(FTLRecomp SYSTEM PRIVATE third_party)
 target_link_libraries(FTLRecomp PRIVATE SDL3::SDL3-static freetype pugixml ftl_codecs)
 if(VITA)
+  # In the pinned SDL, SDL_render.c owns renderer and texture lifetimes.
+  # Only redirect its registry calls, leaving all other SDL users unchanged.
+  set_source_files_properties(third_party/SDL3-3.2.26/src/render/SDL_render.c
+    TARGET_DIRECTORY SDL3-static PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_DEFINITIONS
+    "SDL_ObjectValid=FTL_RenderObjectValid;SDL_SetObjectValid=FTL_SetRenderObjectValid")
+  target_sources(SDL3-static PRIVATE vita/render_objects.c)
   target_compile_options(FTLRecomp PRIVATE -ffunction-sections -fdata-sections -Wno-psabi)
   # vita-elf-create reads this symbol after the linker has discarded unused sections.
   target_link_options(FTLRecomp PRIVATE -Wl,--gc-sections,-u,sceUserMainThreadStackSize)
