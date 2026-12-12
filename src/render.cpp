@@ -65,6 +65,9 @@ Renderer::Renderer(const Archive& a, bool hidden, int w, int h, bool accelerated
         // sdl3-nx also offers an early SDL_GPU (deko3d) path; keep the mature
         // GLES2 renderer on Mesa.
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
+#elif defined(__vita__)
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "VITA gxm");
+        SDL_SetHint(SDL_HINT_VITA_ENABLE_BACK_TOUCH, "0");
 #endif
         check(SDL_Init(SDL_INIT_VIDEO));
         window_ = SDL_CreateWindow(
@@ -75,6 +78,9 @@ Renderer::Renderer(const Archive& a, bool hidden, int w, int h, bool accelerated
         if (accelerated) {
             renderer_ = SDL_CreateRenderer(window_, nullptr);
             if (renderer_) {
+#ifdef __vita__
+                logging::info("render", "SDL renderer: {}", SDL_GetRendererName(renderer_));
+#endif
                 check(SDL_SetRenderLogicalPresentation(
                     renderer_, 1280, 720, SDL_LOGICAL_PRESENTATION_LETTERBOX));
                 check(SDL_SetRenderVSync(renderer_, 0));
@@ -83,7 +89,11 @@ Renderer::Renderer(const Archive& a, bool hidden, int w, int h, bool accelerated
                 if (!target_) {
                     throw std::runtime_error(SDL_GetError());
                 }
+#ifdef __vita__
+                check(SDL_SetTextureScaleMode(target_, SDL_SCALEMODE_LINEAR));
+#else
                 check(SDL_SetTextureScaleMode(target_, SDL_SCALEMODE_NEAREST));
+#endif
                 check(SDL_SetRenderTarget(renderer_, target_));
             }
         } else {
@@ -503,6 +513,10 @@ const std::vector<unsigned char>& Renderer::pixels(Texture& texture) {
 }
 
 void Renderer::prefetchImages() {
+#ifdef __vita__
+    // Load only artwork that reaches the screen, including enemy ships.
+    return;
+#endif
     if (surface_ || prefetch_) {
         return;
     }
