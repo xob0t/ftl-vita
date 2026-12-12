@@ -138,8 +138,12 @@ int Controller::neighbour(const std::vector<NavItem>& items, int from, int dx, i
     const Rect& a = items[std::size_t(from)].rect;
     const float acx = a.x + a.w / 2;
     const float acy = a.y + a.h / 2;
+    // Items wholly past the edge in that direction win over items that only
+    // have their centre ahead, so Left from a button never climbs to a wide
+    // row above it. The second pass keeps overlapping layouts reachable.
     int best = -1;
     float bestScore = 0;
+    bool bestBeyond = false;
     for (std::size_t i = 0; i < items.size(); ++i) {
         if (int(i) == from || (allowed && !(*allowed)[i])) {
             continue;
@@ -149,31 +153,45 @@ int Controller::neighbour(const std::vector<NavItem>& items, int from, int dx, i
         const float bcy = b.y + b.h / 2;
         float ahead = 0;
         float gap = 0;
+        // How far b's near edge starts past a's near edge.
+        float lead = 0;
         float lowA = 0, highA = 0, lowB = 0, highB = 0, centreA = 0, centreB = 0;
         if (dx != 0) {
             ahead = (bcx - acx) * float(dx);
             gap = dx > 0 ? b.x - (a.x + a.w) : a.x - (b.x + b.w);
+            lead = dx > 0 ? b.x + b.w - (a.x + a.w) : a.x - b.x;
             lowA = a.y, highA = a.y + a.h, lowB = b.y, highB = b.y + b.h;
             centreA = acy, centreB = bcy;
         } else {
             ahead = (bcy - acy) * float(dy);
             gap = dy > 0 ? b.y - (a.y + a.h) : a.y - (b.y + b.h);
+            lead = dy > 0 ? b.y + b.h - (a.y + a.h) : a.y - b.y;
             lowA = a.x, highA = a.x + a.w, lowB = b.x, highB = b.x + b.w;
             centreA = acx, centreB = bcx;
         }
-        if (ahead <= 1) {
+        if (ahead <= 1 || lead <= 1) {
             continue;
         }
         // Never stop on a box that encloses the current one.
         if (b.x <= a.x && b.y <= a.y && b.x + b.w >= a.x + a.w && b.y + b.h >= a.y + a.h) {
             continue;
         }
+        const bool beyond = gap >= -2;
+        if (bestBeyond && !beyond) {
+            continue;
+        }
         const float along = std::max(gap, 0.f);
         const float across = std::max(0.f, std::max(lowA, lowB) - std::min(highA, highB));
+        // Stay within a wide cone: nothing far off to the side, and nothing
+        // diagonal that overlaps the current box on the movement axis.
+        if (across > std::max(along, 40.f) * 3 || (!beyond && across > 0)) {
+            continue;
+        }
         const float score = along + across * 2.5f + std::abs(centreB - centreA) * 0.15f;
-        if (best < 0 || score < bestScore) {
+        if (best < 0 || (beyond && !bestBeyond) || score < bestScore) {
             best = int(i);
             bestScore = score;
+            bestBeyond = beyond;
         }
     }
     return best;
@@ -298,9 +316,9 @@ void Controller::navigate(const NavScreen& screen,
         return;
     }
     const auto& item = screen.items[std::size_t(current)];
-    if (dx != 0 && !carrying_ && !(dx < 0 ? item.left : item.right).empty()) {
-        actions.push_back(PadAction::named(PadAction::Type::Semantic, dx < 0 ? item.left : item.right,
-                           "click"));
+    if (const char* adjust = dx < 0 ? item.left : dx > 0 ? item.right : "";
+        *adjust != 0 && !carrying_) {
+        actions.push_back(PadAction::named(PadAction::Type::Semantic, adjust, "click"));
         return;
     }
     std::vector<bool> allowed;
@@ -652,19 +670,19 @@ void Controller::buildPrompts(const NavScreen& screen) {
     }
     if (item && !item->has(NavItem::NoConfirm)) {
         prompts_.push_back(
-            {PadButton::Confirm, item->label.empty() ? screen.confirmLabel : item->label});
+            {PadButton::Confirm, *item->label ? std::string(item->label) : screen.confirmLabel});
     } else if (!item && !screen.flight) {
         prompts_.push_back({PadButton::Confirm, "Click"});
     }
-    if (item && (!item->left.empty() || !item->right.empty())) {
+    if (item && (*item->left || *item->right)) {
         prompts_.push_back({PadButton::Left, "Adjust", PadButton::Right});
     }
     if (item && item->has(NavItem::Secondary) && !screen.flight) {
         prompts_.push_back({PadButton::West,
-                            item->secondaryLabel.empty() ? "Undo" : item->secondaryLabel});
+                            *item->secondaryLabel ? item->secondaryLabel : "Undo"});
     }
     if (screen.flight) {
-        if (item && !item->secondaryLabel.empty()) {
+        if (item && *item->secondaryLabel) {
             prompts_.push_back({PadButton::Cancel, item->secondaryLabel});
         }
         prompts_.push_back({PadButton::Select, "Help"});

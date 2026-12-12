@@ -191,6 +191,15 @@ void applyPad(ftl::Menu& menu, const std::vector<ftl::PadAction>& actions) {
     }
 }
 
+// Which way the left stick pushes (0 when centred), for change detection.
+int stickDirection(const ftl::PadInput& input) {
+    if (std::hypot(input.leftX, input.leftY) <= .5f) {
+        return 0;
+    }
+    return std::abs(input.leftX) > std::abs(input.leftY) ? (input.leftX > 0 ? 1 : 2)
+                                                         : (input.leftY > 0 ? 3 : 4);
+}
+
 Json rectJson(const ftl::Rect& r) {
     return {r.x, r.y, r.w, r.h};
 }
@@ -287,6 +296,7 @@ Json capabilities() {
               "capture",
               "pad",
               "navigation",
+              "nav_audit",
               "controller",
               "resize",
               "quit"}},
@@ -587,6 +597,78 @@ int automation(ftl::Renderer& renderer,
                 }
                 run(frames);
                 draw = true;
+            } else if (cmd == "nav_audit") {
+                // Checks the current screen's focus graph with the
+                // controller's own neighbour search: every item must be
+                // reachable from the initial focus with the four directions.
+                const auto began = SDL_GetTicksNS();
+                for (int i = 0; i < 99; ++i) {
+                    (void)navigation(menu);
+                }
+                const auto screen = navigation(menu);
+                const double buildMicroseconds = double(SDL_GetTicksNS() - began) / 1e3 / 100;
+                const auto& items = screen.items;
+                Json edges = Json::object();
+                Json duplicates = Json::array();
+                Json offscreen = Json::array();
+                std::vector<std::array<int, 4>> next(items.size());
+                constexpr std::array<std::pair<int, int>, 4> directions{
+                    {{0, -1}, {1, 0}, {0, 1}, {-1, 0}}};
+                for (std::size_t i = 0; i < items.size(); ++i) {
+                    const auto& r = items[i].rect;
+                    if (r.w <= 0 || r.h <= 0 || r.x + r.w < 0 || r.y + r.h < 0 || r.x > 1280 ||
+                        r.y > 720) {
+                        offscreen.push_back(items[i].id);
+                    }
+                    for (std::size_t j = 0; j < i; ++j) {
+                        if (items[j].id == items[i].id) {
+                            duplicates.push_back(items[i].id);
+                        }
+                    }
+                    Json edge = Json::object();
+                    for (std::size_t d = 0; d < directions.size(); ++d) {
+                        next[i][d] = ftl::Controller::neighbour(
+                            items, int(i), directions[d].first, directions[d].second);
+                        edge[std::array{"up", "right", "down", "left"}[d]] =
+                            next[i][d] >= 0 ? Json(items[std::size_t(next[i][d])].id) : Json();
+                    }
+                    edges[items[i].id] = edge;
+                }
+                int start = 0;
+                for (std::size_t i = 0; i < items.size(); ++i) {
+                    if (items[i].id == screen.initial) {
+                        start = int(i);
+                    }
+                }
+                std::vector<bool> seen(items.size());
+                std::vector<int> queue;
+                if (!items.empty()) {
+                    queue.push_back(start);
+                    seen[std::size_t(start)] = true;
+                }
+                for (std::size_t head = 0; head < queue.size(); ++head) {
+                    for (const int j : next[std::size_t(queue[head])]) {
+                        if (j >= 0 && !seen[std::size_t(j)]) {
+                            seen[std::size_t(j)] = true;
+                            queue.push_back(j);
+                        }
+                    }
+                }
+                Json unreachable = Json::array();
+                for (std::size_t i = 0; i < items.size(); ++i) {
+                    if (!seen[i]) {
+                        unreachable.push_back(items[i].id);
+                    }
+                }
+                result = {{"key", screen.key},
+                          {"count", items.size()},
+                          {"initial_found", items.empty() || items[std::size_t(start)].id ==
+                                                                 screen.initial},
+                          {"unreachable", unreachable},
+                          {"duplicates", duplicates},
+                          {"offscreen", offscreen},
+                          {"build_us", buildMicroseconds},
+                          {"edges", edges}};
             } else if (cmd == "controller") {
                 result = controllerJson(controller, navigation(menu));
             } else if (cmd == "capture") {
@@ -911,6 +993,11 @@ int main(int argc, char** argv) {
         constexpr bool padFirst = false;
 #endif
         ftl::Controller controller(gamepad.style(), padFirst);
+        // The focus model is rebuilt when the pad changes, while a press is
+        // held, after an action and every fourth frame; otherwise reused.
+        ftl::NavScreen padScreen;
+        ftl::PadInput lastPad;
+        int padScreenAge = 4;
         ftl::PerfOverlay perfOverlay;
 #ifdef __vita__
         std::ostringstream samples;
@@ -1099,11 +1186,21 @@ int main(int argc, char** argv) {
             }
             if (gamepad.connected() || controller.leftHeld()) {
                 controller.style(gamepad.style());
-                const auto actions = controller.update(
-                    gamepad.read(), double(SDL_GetTicksNS() - previous) / 1e9, navigation(menu));
+                const auto input = gamepad.read();
+                if (++padScreenAge >= 4 || input.buttons != lastPad.buttons ||
+                    stickDirection(input) != stickDirection(lastPad) || controller.leftHeld()) {
+                    padScreen = navigation(menu);
+                    padScreenAge = 0;
+                }
+                lastPad = input;
+                const auto actions =
+                    controller.update(input, double(SDL_GetTicksNS() - previous) / 1e9, padScreen);
                 for (const auto& action : actions) {
                     if (action.type == ftl::PadAction::Type::LeftDown) {
                         physicalReleaseAt = 0;
+                    }
+                    if (action.type != ftl::PadAction::Type::Move) {
+                        padScreenAge = 4;
                     }
                 }
                 applyPad(menu, actions);

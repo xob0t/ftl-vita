@@ -29,16 +29,17 @@ struct NavItem {
     std::string id;
     Rect rect{};
     std::uint16_t flags = 0;
-    // Semantic targets for left and right on sliders and steppers.
-    std::string left;
-    std::string right;
+    // Semantic targets for left and right on sliders and steppers. These
+    // and the labels are literals: no allocation per frame.
+    const char* left = "";
+    const char* right = "";
     // Where Cross presses and releases, relative to the screen. Unset uses
     // the centre. Different points make a selection box (crew in a room).
     SDL_FPoint press{-1, -1};
     SDL_FPoint release{-1, -1};
     // Short prompt texts; empty uses the screen default.
-    std::string label;
-    std::string secondaryLabel;
+    const char* label = "";
+    const char* secondaryLabel = "";
 
     bool has(Flag flag) const {
         return (flags & flag) != 0;

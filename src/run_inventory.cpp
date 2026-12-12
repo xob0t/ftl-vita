@@ -1069,6 +1069,10 @@ void Run::inventoryNavigation(NavScreen& screen) const {
                           : name == "drone"   ? ship_.droneSlots
                           : name == "augment" ? 3
                                               : 4;
+        // inventoryRender draws armament slots only with their system.
+        if ((name == "weapon" && !system(3)) || (name == "drone" && !system(4))) {
+            continue;
+        }
         for (int i = 0; i < limit; ++i) {
             const float sx = name == "cargo"     ? 364.f + offset + 130.f * (i % 2)
                              : name == "augment" ? 664.f + offset
