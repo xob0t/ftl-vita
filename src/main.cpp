@@ -282,6 +282,9 @@ Json controllerJson(const ftl::Controller& controller, const ftl::NavScreen& scr
             {"radial_open", controller.radialOpen()},
             {"radial_index", controller.radialIndex()},
             {"radial", radial},
+            {"beam_mode", controller.beamMode()},
+            {"beam_rooms_hit", controller.beamRoomsHit()},
+            {"door_mode", controller.doorMode()},
             {"cursor", {cursor.x, cursor.y}},
             {"prompts", prompts}};
 }

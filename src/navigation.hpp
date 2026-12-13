@@ -28,6 +28,26 @@ struct RadialEntry {
     bool active = false;
 };
 
+struct BeamAimInfo {
+    bool active = false;
+    float length = 0;
+    int damage = 0;
+    int enemyShields = 0;
+    SDL_FPoint enemyOrigin{};
+    Rect hullBounds{};
+};
+
+struct ShipDoorInfo {
+    int id = -1;
+    int roomA = -1;
+    int roomB = -1;
+    SDL_FPoint centre{};
+    bool vertical = false;
+    bool open = false;
+    bool airlock = false;
+    bool locked = false;
+};
+
 struct NavItem {
     enum Flag : std::uint16_t {
         // Cross does nothing here (a slider whose click would jump the value,
@@ -119,6 +139,11 @@ struct NavScreen {
     std::vector<std::string> powerRailIds;
     // Flight HUD: installed abilities shown in the Hold-R radial wheel.
     std::vector<RadialEntry> radial;
+    // Flight HUD: dual-stick beam aiming metadata when a BEAM weapon is armed.
+    BeamAimInfo beam;
+    // Flight HUD: player doors for room-centric door quick-toggle & Smart Vent.
+    bool hasDoorControl = false;
+    std::vector<ShipDoorInfo> doors;
     // Flight HUD state flags for focus zones and auto-target snap.
     bool armed = false;
     bool selfOnlyAim = false;

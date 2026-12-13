@@ -3252,6 +3252,131 @@ void Run::semantic(const std::string& target, const std::string& action) {
         }
         return;
     }
+    if (target.starts_with("pad_fire_beam:") && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_ ||
+            aiming_ < 0 || !enemy_.present || !hostile_) {
+            return;
+        }
+        float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+        if (std::sscanf(target.c_str() + 14, "%f,%f,%f,%f", &x1, &y1, &x2, &y2) != 4) {
+            return;
+        }
+        const auto roomFor = [&](float lx, float ly) {
+            for (const auto& r : enemy_.ship.rooms) {
+                if (Rect{float(r.x), float(r.y), float(r.w), float(r.h)}.contains(lx, ly)) {
+                    return r.id;
+                }
+            }
+            int best = enemy_.ship.rooms.empty() ? -1 : enemy_.ship.rooms.front().id;
+            float bestD = 1e18f;
+            for (const auto& r : enemy_.ship.rooms) {
+                const float cx = float(r.x) + float(r.w) * 0.5f;
+                const float cy = float(r.y) + float(r.h) * 0.5f;
+                const float d = (cx - lx) * (cx - lx) + (cy - ly) * (cy - ly);
+                if (d < bestD) {
+                    bestD = d;
+                    best = r.id;
+                }
+            }
+            return best;
+        };
+        const int r1 = roomFor(x1, y1);
+        const int r2 = roomFor(x2, y2);
+        if (r1 < 0 || r2 < 0) {
+            return;
+        }
+        auto& weapon = combatWeapons_.at(std::size_t(aiming_));
+        weapon.targetFirstPending = false;
+        const SDL_FPoint p1{x1, y1};
+        const SDL_FPoint p2{x2, y2};
+        targetWeapon(r1, false, &p1);
+        if (aiming_ >= 0) {
+            targetWeapon(r2, false, &p2);
+        }
+        return;
+    }
+    if (target.starts_with("pad_toggle_door:") && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        const int doorId = std::stoi(target.substr(16));
+        auto* doors = system(8);
+        if (doors && doors->health > 0 && doors->power > 0 && doorId >= 0 &&
+            doorId < int(doors_.size()) && !doorLocked(doorId) &&
+            !voyageDoorForcedTicks_.contains(doorId)) {
+            doors_[std::size_t(doorId)] = !doors_[std::size_t(doorId)];
+            audio_.sound("doorOpen");
+        }
+        return;
+    }
+    if (target.starts_with("pad_vent_room:") && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        auto* doorSys = system(8);
+        if (!doorSys || doorSys->health <= 0 || doorSys->power <= 0) {
+            return;
+        }
+        const int startRoom = std::stoi(target.substr(14));
+        const auto usable = [&](const auto& d) {
+            return d.id >= 0 && d.id < int(doors_.size()) && !doorLocked(d.id) &&
+                   !voyageDoorForcedTicks_.contains(d.id);
+        };
+        // BFS from startRoom to nearest room with a usable exterior airlock.
+        std::map<int, int> parentRoom;
+        std::map<int, int> parentDoor;
+        std::vector<int> q;
+        q.push_back(startRoom);
+        parentRoom[startRoom] = -1;
+        int airlockRoom = -1;
+        int airlockDoor = -1;
+        for (std::size_t head = 0; head < q.size() && airlockDoor < 0; ++head) {
+            const int cur = q[head];
+            for (const auto& d : ship_.doors) {
+                if (!usable(d)) {
+                    continue;
+                }
+                const bool touches = d.roomA == cur || d.roomB == cur;
+                if (!touches) {
+                    continue;
+                }
+                const int other = d.roomA == cur ? d.roomB : d.roomA;
+                if (other < 0) {
+                    airlockRoom = cur;
+                    airlockDoor = d.id;
+                    break;
+                }
+                if (!parentRoom.contains(other)) {
+                    parentRoom[other] = cur;
+                    parentDoor[other] = d.id;
+                    q.push_back(other);
+                }
+            }
+        }
+        if (airlockDoor < 0) {
+            return;
+        }
+        std::vector<int> pathDoors{airlockDoor};
+        for (int cur = airlockRoom; cur != startRoom && parentDoor.contains(cur);
+             cur = parentRoom[cur]) {
+            pathDoors.push_back(parentDoor[cur]);
+        }
+        // Open all doors along the vent path, or close them if already all open.
+        const bool allOpen = std::ranges::all_of(
+            pathDoors, [&](int id) { return doors_[std::size_t(id)]; });
+        const bool wantOpen = !allOpen;
+        int changed = 0;
+        for (int id : pathDoors) {
+            if (doors_[std::size_t(id)] != wantOpen) {
+                doors_[std::size_t(id)] = wantOpen;
+                ++changed;
+            }
+        }
+        for (int i = 0; i < std::min(changed, 6); ++i) {
+            audio_.sound("doorOpen");
+        }
+        return;
+    }
     if (target == "pad_crew_toggle_all" && action == "click") {
         if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
             return;

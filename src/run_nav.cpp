@@ -39,6 +39,48 @@ void Run::flightNavigation(NavScreen& screen) const {
     screen.armed = armed;
     screen.selfOnlyAim = false;
     screen.enemyPresent = enemy_.present;
+    if (aiming_ >= 0 && enemy_.present && aiming_ < int(ship_.weapons.size())) {
+        const auto& bp = catalog_.equipment(ship_.weapons[std::size_t(aiming_)]);
+        if (bp.type == "BEAM" && !enemy_.ship.rooms.empty()) {
+            const float ox = enemyOriginX();
+            const float oy = enemyOriginY();
+            float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+            for (const auto& r : enemy_.ship.rooms) {
+                minX = std::min(minX, ox + float(r.x));
+                minY = std::min(minY, oy + float(r.y));
+                maxX = std::max(maxX, ox + float(r.x + r.w));
+                maxY = std::max(maxY, oy + float(r.y + r.h));
+            }
+            screen.beam.active = true;
+            screen.beam.length = float(std::max(bp.length, 20));
+            screen.beam.damage = bp.damage;
+            screen.beam.enemyShields = enemy_.shields;
+            screen.beam.enemyOrigin = {ox, oy};
+            screen.beam.hullBounds = {minX, minY, maxX - minX, maxY - minY};
+        }
+    }
+    if (const auto* doorSys = system(8); doorSys && doorSys->health > 0 && doorSys->power > 0) {
+        screen.hasDoorControl = true;
+        const float px = playerX() + ship_.horizontalShift;
+        const float py = 170.f + ship_.verticalShift;
+        screen.doors.reserve(ship_.doors.size());
+        for (const auto& d : ship_.doors) {
+            if (d.id < 0 || d.id >= int(doors_.size())) {
+                continue;
+            }
+            const bool locked = doorLocked(d.id) || voyageDoorForcedTicks_.contains(d.id);
+            screen.doors.push_back(
+                {d.id,
+                 d.roomA,
+                 d.roomB,
+                 {px + float(d.x) + (d.vertical ? 0.f : 17.f),
+                  py + float(d.y) + (d.vertical ? 17.f : 0.f)},
+                 d.vertical,
+                 doors_[std::size_t(d.id)],
+                 d.roomA < 0 || d.roomB < 0,
+                 locked});
+        }
+    }
     const bool playerCrewSelected = std::ranges::any_of(crew_, [](const auto& member) {
         return member.selected && !member.intruder && member.health > 0 && !member.dead &&
                !member.dying && !member.controlled;
@@ -188,29 +230,37 @@ void Run::flightNavigation(NavScreen& screen) const {
             ab.label = "Activate";
         }
     }
-    for (const auto& [id, first, second] :
-         {std::tuple{9, "teleport:send", "teleport:return"},
-          std::tuple{8, "doors:open", "doors:close"}}) {
+    for (const auto& [id, first, second, firstLabel, secondLabel] :
+         {std::tuple{9, "teleport:send", "teleport:return", "Teleport", "Recall"},
+          std::tuple{8, "doors:close", "doors:open", "Close doors", "Open doors"}}) {
         if (system(id)) {
             const auto position = systemHudPosition(id);
             const SDL_FPoint button{position.x + 35, position.y - 36};
             auto& a = add(screen, first, {button.x + 10, button.y + 10, 20, 20});
             a.zone = NavZone::PowerRail;
+            a.label = firstLabel;
             auto& b = add(screen, second, {button.x + 10, button.y + 33, 20, 20});
             b.zone = NavZone::PowerRail;
+            b.label = secondLabel;
         }
     }
     if (system(3)) {
         const int sx = int(systemHudPosition(3).x + 32);
         for (int i = 0; i < ship_.weaponSlots; ++i) {
+            const int dense = logicalArmamentIndex("weapon", i);
+            const bool equipped = dense >= 0 && dense < int(weaponPower_.size());
+            const bool powered = equipped && weaponPower_[std::size_t(dense)];
+            const bool aimed = equipped && aiming_ == dense;
             auto& value = add(screen,
                               "weapon:" + std::to_string(i),
                               {float(sx + 16 + 97 * i), 623, 95, 39},
-                              NavItem::RightClick);
+                              equipped ? NavItem::RightClick : NavItem::NoConfirm);
             value.zone = NavZone::PowerRail;
-            value.label = aiming_ == logicalArmamentIndex("weapon", i) && aiming_ >= 0 ? "Disarm"
-                                                                                       : "Arm";
-            value.secondaryLabel = "Power down";
+            value.label = !equipped ? ""
+                          : !powered ? "Power up"
+                          : aimed    ? "Aiming"
+                                     : "Arm";
+            value.secondaryLabel = powered ? "Power down" : "";
         }
         if (!tutorialOwned_) {
             auto& af = add(screen, "autofire", autofireRect());
@@ -271,6 +321,14 @@ void Run::flightNavigation(NavScreen& screen) const {
     if (hudStoreAvailable()) {
         screen.radial.push_back({"radial:store", "Store", "store", "", true, false});
     }
+    // Contextual Crystal Lockdown when any selected Crystal crew is ready.
+    const bool crystalReady = std::ranges::any_of(crew_, [](const auto& c) {
+        return c.selected && c.health > 0 && !c.dead && !c.dying && !c.controlled &&
+               c.appearance.species == "crystal" && c.crystalPowerElapsed >= 50;
+    });
+    if (crystalReady) {
+        screen.radial.push_back({"radial:lockdown", "Lockdown", "lockdown", "", true, false});
+    }
     if (system(10)) {
         screen.radial.push_back({"radial:cloak", "Cloak", "activate_cloak", "", true, false});
     }
@@ -300,6 +358,12 @@ void Run::flightNavigation(NavScreen& screen) const {
                                  abilityAim_ == "teleport_return"});
     }
     if (system(8)) {
+        if (screen.hasDoorControl) {
+            screen.radial.push_back(
+                {"radial:vent_room", "Vent Room", "", "pad_vent_room", true, false});
+            screen.radial.push_back(
+                {"radial:room_doors", "Room Doors", "", "pad_door_mode", true, false});
+        }
         screen.radial.push_back({"radial:doors_open", "Open Doors", "open", "", true, false});
         screen.radial.push_back({"radial:doors_close", "Close Doors", "close", "", true, false});
     }
@@ -386,8 +450,7 @@ NavScreen Run::navigation() const {
             const bool connected =
                 int(index) != graph_.current() &&
                 std::ranges::find(neighbors, int(index)) != neighbors.end();
-            const bool reachable =
-                int(index) != graph_.current() && (fuel_ == 0 || connected);
+            const bool reachable = fuel_ > 0 && connected;
             const std::uint16_t flags =
                 reachable ? 0 : (NavItem::NoConfirm | NavItem::DimFocus);
             auto& value = add(screen,
@@ -395,7 +458,7 @@ NavScreen Run::navigation() const {
                               {385.f + beacon.x - 10, 123.f + beacon.y - 10, 20, 20},
                               flags);
             value.label = reachable ? "Jump" : "";
-            if (fuel_ > 0 && connected) {
+            if (reachable) {
                 reachableBeacons.push_back(int(index));
             }
         }
@@ -428,7 +491,10 @@ NavScreen Run::navigation() const {
             screen.tabLabel = "Reachable";
         }
         if (!tutorialOwned_) {
-            add(screen, "map:cancel", {932, 619, 130, 36});
+            // When out of fuel, map:distress occupies the cancel corner; Circle still closes.
+            if (fuel_ > 0) {
+                add(screen, "map:cancel", {932, 619, 130, 36});
+            }
             screen.back = {NavBack::Kind::Key, "Escape"};
             screen.backLabel = "Close map";
         }

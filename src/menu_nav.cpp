@@ -157,6 +157,8 @@ NavScreen Menu::navigation() {
     if (run_.isOpen() && run_.writeErrorOpen()) {
         screen.key = "run:write_error";
         item(screen, "write_error:continue", run_.writeErrorChoiceRect());
+        screen.items.back().confirmTarget = "save_error:continue";
+        screen.items.back().label = "Continue";
         screen.confirmDelay = .3;
         return screen;
     }

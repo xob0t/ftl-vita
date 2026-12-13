@@ -99,7 +99,10 @@ public:
     explicit Controller(PadStyle style = PadStyle::PlayStation, bool padFirst = false);
 
     void style(PadStyle style) {
-        style_ = style;
+        if (style_ != style) {
+            style_ = style;
+            measured_.clear();
+        }
     }
 
     PadStyle style() const {
@@ -172,6 +175,18 @@ public:
 
     int radialIndex() const {
         return radialIndex_;
+    }
+
+    bool beamMode() const {
+        return beamMode_;
+    }
+
+    int beamRoomsHit() const {
+        return beamRoomsHit_;
+    }
+
+    bool doorMode() const {
+        return doorMode_;
     }
 
     SDL_FPoint cursor() const {
@@ -250,6 +265,27 @@ private:
     std::string lastPlayerFocus_;
     std::string lastEnemyFocus_;
     std::string lastRailFocus_;
+    // Dual-stick beam aiming mode.
+    bool beamMode_ = false;
+    SDL_FPoint beamOrigin_{};
+    float beamAngle_ = 0.6f;
+    BeamAimInfo beamInfo_{};
+    std::vector<Rect> beamEnemyRooms_;
+    int beamRoomsHit_ = 0;
+    // Room-centric door quick-toggle mode (hold Square on player room or pick from Radial).
+    bool doorMode_ = false;
+    double squareHeld_ = -1;
+    bool squareHoldFired_ = false;
+    struct BorderDoor {
+        int id = -1;
+        int dir = 0; // 0=Up, 1=Right, 2=Down, 3=Left
+        SDL_FPoint centre{};
+        bool open = false;
+        bool airlock = false;
+        bool locked = false;
+    };
+    std::vector<BorderDoor> borderDoors_;
+    int doorModeRoom_ = -1;
     // Select: tap toggles help, hold peeks help, chord with other buttons.
     double selectHeld_ = -1;
     bool chorded_ = false;

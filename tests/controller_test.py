@@ -1000,6 +1000,101 @@ def test_flight_zones_rail_and_radial(game):
     check(not game.controller()["help"], "Circle did not dismiss toggled help")
 
 
+def test_dual_stick_beam_and_door_modes(game):
+    start_run(game)
+    game.cmd("dev", op="enemy", ship="REBEL_SKINNY")
+    game.cmd("dev", op="reactor", level=15)
+    game.cmd("dev", op="system", system=3, level=6)
+    game.cmd("dev", op="grant", item="BEAM_2")
+    game.wait(0.2)
+    # Equip Halberd Beam is appended as weapon slot 2 (D-pad Down). Power weapons system first.
+    game.tap("r", settle=2)
+    game.go("system:3")
+    for _ in range(5):
+        game.tap("cross", settle=1)
+    game.tap("r", settle=2)
+    # Arm weapon 3 (BEAM_2) via D-pad Down -> auto-enters dual-stick beam mode.
+    game.tap("down", settle=2)
+    ctl = game.controller()
+    check(ctl["beam_mode"], f"arming Halberd Beam did not enter beam_mode: {ctl}")
+    check(ctl["beam_rooms_hit"] >= 2, f"auto-angle hit too few rooms: {ctl['beam_rooms_hit']}")
+    check("Fire beam" in ctl["prompts"], ctl["prompts"])
+    # Glide origin slightly with Left Stick and rotate angle with Right Stick.
+    game.pad(frames=4, left_stick=[0.4, 0.2], right_stick=[0.8, 0.6])
+    game.pad(frames=2, left_stick=[0, 0], right_stick=[0, 0])
+    # Single Cross tap fires the beam cleanly.
+    game.tap("cross", settle=3)
+    check(game.state()["combat"]["aiming_weapon"] == -1, "beam still armed after Cross fire")
+    check(not game.controller()["beam_mode"], "beam_mode stayed active after firing")
+    # Flip back to PlayerShip, hold Square on a player room to enter Door Mode.
+    if game.controller()["zone"] != "player":
+        game.tap("square", settle=2)
+    check(game.controller()["zone"] == "player", game.controller())
+    game.hold(["square"], frames=16)
+    game.release(["square"], frames=2)
+    check(game.controller()["door_mode"], "holding Square did not enter door_mode")
+    doors_before = list(game.state()["doors"])
+    # Toggle all bordering doors of the focused room with Cross.
+    game.tap("cross", settle=2)
+    check(game.state()["doors"] != doors_before, "Cross in door_mode did not toggle room doors")
+    # Reset doors closed, then trigger Smart Vent via Triangle inside door_mode.
+    game.tap("cross", settle=2)
+    doors_closed = list(game.state()["doors"])
+    game.tap("triangle", settle=2)
+    doors_vented = list(game.state()["doors"])
+    check(doors_vented != doors_closed, "Triangle smart vent did not open vent path")
+    # Second Triangle seals the exact same vent path back closed.
+    game.tap("triangle", settle=2)
+    check(game.state()["doors"] == doors_closed, "second smart vent did not seal path back")
+    # Circle exits door_mode cleanly.
+    game.tap("circle", settle=2)
+    check(not game.controller()["door_mode"], "Circle did not exit door_mode")
+
+
+def test_safety_regressions(game):
+    start_run(game)
+    # 1. Holding Cross on Cancel, moving focus to Yes, releasing must NOT confirm Yes.
+    game.tap("start", settle=2)
+    game.press("pause:restart")
+    check(panel(game) == "pause_confirm:restart", panel(game))
+    check(game.focus() == "pause:no", game.focus())
+    game.wait(0.2)
+    game.hold(["cross"], frames=2)
+    game.pad(frames=2, buttons={"cross": True, "left": True})
+    game.pad(frames=2, buttons={"cross": False, "left": False})
+    check(panel(game) == "pause_confirm:restart",
+          f"releasing Cross after moving off Cancel confirmed dialog: {panel(game)!r}")
+    game.tap("circle", settle=2)
+    game.tap("start", settle=2)
+    # 2. Zero-fuel Star Map marks all beacons NoConfirm and omits overlapping map:cancel.
+    game.cmd("dev", op="resources", set={"fuel": 0})
+    charge_ftl(game)
+    game.tap("square", settle=2)
+    check(game.state()["map_open"], "map did not open with 0 fuel")
+    nav = game.navigation()
+    ids = {i["id"] for i in nav["items"]}
+    check("map:cancel" not in ids, "map:cancel overlaps map:distress at 0 fuel")
+    for item in nav["items"]:
+        if item["id"].startswith("beacon:"):
+            check("no_confirm" in item["flags"], f"beacon {item['id']} jumpable at 0 fuel")
+    check(game.focus() in ("map:wait", "map:distress"), f"0-fuel map focused {game.focus()}")
+    game.tap("circle", settle=2)
+    # 3. Quick-sell (Square) is blocked while carrying an item in Store Sell.
+    game.cmd("dev", op="store")
+    game.wait(0.2)
+    game.tap("r", settle=2)
+    game.wait(0.2)
+    scrap_before = game.state()["scrap"]
+    weapons_before = list(game.state()["equipped_weapons"])
+    game.tap("cross", settle=2)
+    check(game.controller()["carrying"], "did not pick up weapon in store sell")
+    game.tap("square", settle=2)
+    check(game.state()["scrap"] == scrap_before and
+          game.state()["equipped_weapons"] == weapons_before,
+          "Square quick-sold while carrying an item")
+    game.tap("circle", settle=2)
+
+
 def test_options_inside_a_run(game):
     start_run(game)
     game.tap("start", settle=2)
@@ -1037,6 +1132,8 @@ FIXTURES = {
     "map_jump": "hangar",
     "map_reachable_and_quick_menu_actions": "hangar",
     "flight_zones_rail_and_radial": "hangar",
+    "dual_stick_beam_and_door_modes": "hangar",
+    "safety_regressions": "hangar",
 }
 
 
