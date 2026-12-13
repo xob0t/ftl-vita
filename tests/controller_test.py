@@ -573,6 +573,168 @@ def test_store_buy_sell(game):
     check(panel(game) == "", "circle did not leave the store")
 
 
+EVENT_XML = """<event><text>Controller test</text>
+<choice><text>First</text><event><text>Second page</text>
+<choice><text>Done</text><event/></choice></event></choice>
+<choice><text>Second</text><event/></choice>
+<choice><text>Third</text><event/></choice>
+</event>"""
+
+
+def test_event_pages_and_hotkey_isolation(game):
+    start_run(game)
+    game.cmd("dev", op="event_xml", xml=EVENT_XML)
+    game.wait(0.05)
+    check(game.focus() == "choice:0", game.focus())
+    game.audit("event-choices")
+    weapons = game.state()["combat"]["aiming_weapon"]
+    paused = game.state()["user_pause"]
+    game.tap("down")
+    game.tap("down")
+    check(game.focus() == "choice:2", f"D-pad in events moved to {game.focus()}")
+    game.tap("triangle", settle=2)
+    game.tap("square", settle=2)
+    game.tap("l", settle=2)
+    game.tap("r", settle=2)
+    state = game.state()
+    check(state["event_open"], "a gameplay button closed the event")
+    check(state["user_pause"] == paused and not state["map_open"], "hotkeys leaked into the event")
+    check(state["voyage"]["panel"] == "" and state["combat"]["aiming_weapon"] == weapons,
+          "hotkeys leaked into the event")
+    game.tap("up")
+    game.tap("up")
+    game.wait(0.3)
+    game.tap("cross", settle=2)
+    check(game.state()["event_open"], "first choice did not lead to the next page")
+    check(game.focus() == "choice:0", f"next page kept focus {game.focus()}")
+    game.tap("cross", settle=2)
+    check(game.state()["event_open"], "Cross confirmed the next page immediately")
+    game.wait(0.3)
+    game.tap("cross", settle=2)
+    check(not game.state()["event_open"], "Done did not close the event")
+
+
+def test_panels_block_gameplay_hotkeys(game):
+    start_run(game)
+    game.tap("r", settle=2)
+    check(panel(game) == "upgrades", panel(game))
+    paused = game.state()["user_pause"]
+    focus = game.focus()
+    game.tap("triangle", settle=2)
+    game.tap("square", settle=2)
+    check(game.state()["user_pause"] == paused, "triangle paused through a panel")
+    check(not game.state()["map_open"] and panel(game) == "upgrades", "square leaked")
+    game.tap("right")
+    check(game.focus() != focus, "D-pad did not navigate the panel")
+    check(game.state()["combat"]["aiming_weapon"] == -1, "D-pad armed a weapon in a panel")
+
+
+def test_tutorial_continue(game):
+    game.wait(0.2)
+    game.press("tutorial")
+    check(game.screen().startswith("run:"), game.screen())
+    game.wait(0.3)
+    for _ in range(5):
+        if not game.state()["event_open"]:
+            break
+        check(game.focus().startswith("choice:"), game.focus())
+        game.wait(0.3)
+        game.tap("cross", settle=2)
+    tutorial = game.state()["tutorial"]
+    check(tutorial["running"], "tutorial did not start")
+    check(tutorial["can_continue"] or game.focus().startswith(("room:", "crew:")), game.focus())
+    if tutorial["can_continue"]:
+        check(game.focus() == "tutorial:continue", game.focus())
+        game.audit("tutorial")
+        index = tutorial["index"]
+        game.wait(0.2)
+        game.tap("cross", settle=2)
+        check(game.state()["tutorial"]["index"] > index, "Cross did not continue the tutorial")
+
+
+def test_sector_choice(game):
+    start_run(game)
+    game.cmd("input", kind="semantic", target="panel:sector")
+    game.wait(0.05)
+    check(panel(game) == "sector", panel(game))
+    check(game.focus() == "sector:0", game.focus())
+    game.audit("sector")
+    game.tap("circle", settle=2)
+    state = game.state()
+    check(panel(game) == "" and state["map_open"], "circle did not return to the star map")
+
+
+def test_store_confirmation_and_crew_dismiss(game):
+    start_run(game)
+    game.cmd("dev", op="resources", set={"scrap": 900})
+    supplies = [{"item": i, "cost": 3, "stock": 5} for i in ("fuel", "missiles", "parts", "repair")]
+    offers = supplies + [{"item": "system:13", "cost": 60, "stock": 1},
+                         {"item": "unavailable", "cost": 0, "stock": 0},
+                         {"item": "unavailable", "cost": 0, "stock": 0}]
+    game.cmd("dev", op="store", offers=offers)
+    game.wait(0.2)
+    game.go("buy:4")
+    game.tap("cross", settle=2)
+    check(game.state()["voyage"]["pending_store_offer"] >= 0, "no purchase confirmation")
+    check(game.focus() == "store:cancel", f"confirmation focused {game.focus()}")
+    game.audit("store-confirm")
+    game.tap("circle", settle=2)
+    state = game.state()
+    check(state["voyage"]["pending_store_offer"] == -1, "circle did not cancel the purchase")
+    check(state["voyage"]["panel"] == "store", "circle closed the whole store")
+    game.tap("circle", settle=2)
+    check(panel(game) == "", "circle did not leave the store")
+    crew = len(game.state()["crew"])
+    game.tap("r", settle=2)
+    game.tap("r", settle=2)
+    check(panel(game) == "crew", panel(game))
+    game.wait(0.2)
+    dismiss = next(i["id"] for i in game.navigation()["items"] if i["id"].startswith("dismiss:"))
+    game.go(dismiss)
+    game.tap("cross", settle=2)
+    check(game.state()["voyage"]["dismiss_crew"] != -1, "no dismiss confirmation")
+    check(game.focus() == "dismiss:cancel", f"dismiss dialog focused {game.focus()}")
+    game.audit("dismiss")
+    game.tap("cross", settle=2)  # inside the confirm delay
+    game.wait(0.3)
+    game.tap("circle", settle=2)
+    state = game.state()
+    check(len(state["crew"]) == crew and state["voyage"]["dismiss_crew"] == -1, "crew dismissed")
+    check(panel(game) == "crew", "circle closed the crew panel instead of the dialog")
+
+
+def test_map_jump(game):
+    start_run(game)
+    charge_ftl(game)
+    game.tap("square", settle=2)
+    check(game.state()["map_open"], "square did not open the map")
+    items = {i["id"]: i for i in game.navigation()["items"]}
+    reachable = [k for k, v in items.items()
+                 if k.startswith("beacon:") and "no_confirm" not in v["flags"]]
+    check(reachable, "no reachable beacon")
+    game.go(reachable[0])
+    check("Jump" in game.controller()["prompts"], game.controller()["prompts"])
+    game.wait(0.3)
+    game.tap("cross", settle=2)
+    state = game.state()
+    check(not state["map_open"] or state["jump_ticks_remaining"] > 0, "Cross did not jump")
+
+
+def test_options_inside_a_run(game):
+    start_run(game)
+    game.tap("start", settle=2)
+    game.press("pause:options")
+    check(game.screen() == "menu:options", game.screen())
+    check("option:delete_profile" not in [i["id"] for i in game.navigation()["items"]],
+          "delete profile offered during a run")
+    game.audit("run-options")
+    game.tap("circle", settle=2)
+    check(panel(game) == "pause", f"options returned to {panel(game)!r}")
+    check(game.focus() == "pause:options", f"focus not restored: {game.focus()}")
+    game.tap("circle", settle=2)
+    check(panel(game) == "", "circle did not resume")
+
+
 TESTS = {name[5:]: fn for name, fn in globals().items() if name.startswith("test_")}
 FIXTURES = {
     "continue_is_default_with_save": "continue",
@@ -586,6 +748,12 @@ FIXTURES = {
     "ship_panels_and_equipment_drag": "hangar",
     "upgrade_and_undo": "hangar",
     "store_buy_sell": "hangar",
+    "event_pages_and_hotkey_isolation": "hangar",
+    "panels_block_gameplay_hotkeys": "hangar",
+    "sector_choice": "hangar",
+    "store_confirmation_and_crew_dismiss": "hangar",
+    "options_inside_a_run": "hangar",
+    "map_jump": "hangar",
 }
 
 

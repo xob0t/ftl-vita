@@ -185,6 +185,9 @@ private:
     std::string focus_;
     Rect focusRect_{};
     bool focusVisible_ = false;
+    // The mouse, touch or right stick placed the cursor since the focus was
+    // last shown, so the next direction resumes from the cursor.
+    bool cursorActive_ = false;
     std::map<std::string, std::string> memory_;
     // Directional repeat.
     int heldDx_ = 0;

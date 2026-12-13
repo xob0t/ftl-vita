@@ -193,6 +193,15 @@ add_custom_target(format-check
 add_custom_target(format
   COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/code_quality.py" format --fix
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" VERBATIM)
+if(NOT VITA AND NOT NINTENDO_SWITCH AND Python3_FOUND)
+  # Gamepad navigation tests over JSON automation. Set FTL_DATA to the path
+  # of an ftl.dat before building this target.
+  add_custom_target(controller-test
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/controller_test.py"
+      --exe "$<TARGET_FILE:FTLRecomp>"
+    DEPENDS FTLRecomp
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" USES_TERMINAL VERBATIM)
+endif()
 if(CMAKE_EXPORT_COMPILE_COMMANDS)
   add_custom_target(lint
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/code_quality.py"

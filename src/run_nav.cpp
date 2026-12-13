@@ -93,7 +93,8 @@ void Run::flightNavigation(NavScreen& screen) const {
         }
     }
     for (const auto& [id, first, second] :
-         {std::tuple{9, "teleport:send", "teleport:return"}, std::tuple{8, "doors:open", "doors:close"}}) {
+         {std::tuple{9, "teleport:send", "teleport:return"},
+          std::tuple{8, "doors:open", "doors:close"}}) {
         if (system(id)) {
             const auto position = systemHudPosition(id);
             const SDL_FPoint button{position.x + 35, position.y - 36};
@@ -172,8 +173,11 @@ NavScreen Run::navigation() const {
         return screen;
     }
     if (defeated_) {
-        const std::array<const char*, 5> targets{
-            "gameover_stats", "gameover_restart", "gameover_hangar", "gameover_menu", "gameover_quit"};
+        const std::array<const char*, 5> targets{"gameover_stats",
+                                                 "gameover_restart",
+                                                 "gameover_hangar",
+                                                 "gameover_menu",
+                                                 "gameover_quit"};
         for (int i = 0; i < 5; ++i) {
             add(screen, targets[std::size_t(i)], gameOverButton(i));
         }

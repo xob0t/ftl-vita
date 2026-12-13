@@ -294,6 +294,7 @@ Json capabilities() {
               "render_benchmark",
               "prefetch_images",
               "capture",
+              "hit_probe",
               "pad",
               "navigation",
               "nav_audit",
@@ -560,6 +561,14 @@ int automation(ftl::Renderer& renderer,
                 draw = true;
             } else if (cmd == "navigation") {
                 result = navigationJson(navigation(menu));
+            } else if (cmd == "hit_probe") {
+                // Former snap-mode probe, kept for older scripts: the
+                // focusable rectangles of the current screen.
+                Json list = Json::array();
+                for (const auto& item : navigation(menu).items) {
+                    list.push_back(rectJson(item.rect));
+                }
+                result = {{"rects", list}};
             } else if (cmd == "pad") {
                 // Sets held buttons and sticks, then runs the controller for
                 // `frames` frames of `seconds` each. "tap" presses a button

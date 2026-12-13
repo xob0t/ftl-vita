@@ -115,6 +115,7 @@ void Controller::pointerActivity(float x, float y) {
     y_ = y;
     device_ = Device::Pointer;
     focusVisible_ = false;
+    cursorActive_ = true;
 }
 
 bool Controller::hidesPointer() const {
@@ -295,17 +296,22 @@ void Controller::navigate(const NavScreen& screen,
     }
     device_ = Device::Pad;
     if (!focusVisible_) {
-        // Resume from the free cursor: the item under it, else the nearest.
-        int index = -1;
-        float best = 0;
-        for (std::size_t i = 0; i < screen.items.size(); ++i) {
-            const float d = distanceTo(screen.items[i].rect, x_, y_);
-            if (index < 0 || d < best) {
-                index = int(i);
-                best = d;
+        // Show the focus first. After the cursor was used, resume from the
+        // item under it (else the nearest); otherwise from the screen's own
+        // remembered or initial item.
+        int index = cursorActive_ ? -1 : find(screen, focus_);
+        if (index < 0) {
+            float best = 0;
+            for (std::size_t i = 0; i < screen.items.size(); ++i) {
+                const float d = distanceTo(screen.items[i].rect, x_, y_);
+                if (index < 0 || d < best) {
+                    index = int(i);
+                    best = d;
+                }
             }
         }
         focusVisible_ = true;
+        cursorActive_ = false;
         focus_ = screen.items[std::size_t(index)].id;
         focusRect_ = screen.items[std::size_t(index)].rect;
         moveTo(screen.items[std::size_t(index)].centre(), actions);
@@ -429,6 +435,7 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         if (mx != 0 || my != 0) {
             device_ = Device::Pad;
             focusVisible_ = false;
+            cursorActive_ = true;
             x_ = std::clamp(x_ + mx * speed, 0.f, 1279.f);
             y_ = std::clamp(y_ + my * speed, 0.f, 719.f);
             lastMove_ = {x_, y_};
@@ -511,7 +518,8 @@ std::vector<PadAction> Controller::update(const PadInput& input,
                     point = item->press.x >= 0 ? item->press : item->centre();
                     moveTo(point, actions);
                 }
-                actions.push_back(PadAction::at(PadAction::Type::LeftDown, point.x, point.y, shift));
+                actions.push_back(
+                    PadAction::at(PadAction::Type::LeftDown, point.x, point.y, shift));
                 confirmHeld_ = true;
                 pressScreen_ = screenKey_;
                 pressItem_ = item ? item->id : std::string{};
@@ -626,7 +634,8 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         }
     } else {
         if (pressed(PadButton::L) && !select && !screen.tabPrevious.empty()) {
-            actions.push_back(PadAction::named(PadAction::Type::Semantic, screen.tabPrevious, "click"));
+            actions.push_back(
+                PadAction::named(PadAction::Type::Semantic, screen.tabPrevious, "click"));
         }
         if (pressed(PadButton::R) && !select && !screen.tabNext.empty()) {
             actions.push_back(PadAction::named(PadAction::Type::Semantic, screen.tabNext, "click"));
@@ -868,7 +877,8 @@ void Controller::draw(Renderer& renderer) const {
                 {"D-pad up, right, down, left", "Weapons 1, 2, 3, 4"},
                 {name(PadButton::North), "Pause"},
                 {name(PadButton::West), "Star map"},
-                {name(PadButton::L) + " / " + name(PadButton::R), "Select all crew / ship upgrades"},
+                {name(PadButton::L) + " / " + name(PadButton::R),
+                 "Select all crew / ship upgrades"},
                 {name(PadButton::Start), "Menu"},
                 {select + " + " + name(PadButton::L) + " / " + name(PadButton::R),
                  "Autofire / cloak"},
