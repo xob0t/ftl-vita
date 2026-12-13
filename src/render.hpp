@@ -353,6 +353,13 @@ public:
                   float chamfer = 6.f,
                   float outerEdge = 2.f,
                   float bezelWidth = 2.f);
+    void ftlChrome(Rect rect,
+                   SDL_Color border = {206, 224, 212, 226},
+                   SDL_Color glow = {120, 206, 198, 255},
+                   float chamfer = 7.f,
+                   SDL_Color topFill = {46, 74, 80, 206},
+                   SDL_Color botFill = {18, 32, 38, 228});
+    void ftlPip(Rect rect, SDL_Color fill, bool lit);
     void neoBar(Rect rect,
                 float ratio,
                 SDL_Color fill,

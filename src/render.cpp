@@ -571,10 +571,10 @@ std::unique_ptr<Texture> Renderer::upload(DecodedImage& image, const std::string
     // Enable linear filtering for UI chrome, icons, buttons, and status glyphs.
     const auto key = archiveKey(source);
     static constexpr std::string_view linearPrefixes[] = {
-        "img/statusui/", "img/icons/",    "img/buttons/", "img/systemui/",
-        "img/upgradeui/", "img/storeui/", "img/map/",     "img/mouse/",
-        "img/combatui/", "img/warnings/", "img/box_",     "img/people/skill_",
-        "img/customizeui/"};
+        "img/statusui/",  "img/icons/",    "img/ui_icons/", "img/buttons/",
+        "img/systemui/",  "img/upgradeui/", "img/storeui/",  "img/map/",
+        "img/mouse/",     "img/combatui/", "img/warnings/", "img/box_",
+        "img/bar_weapon", "img/people/skill_", "img/customizeui/"};
     for (const auto prefix : linearPrefixes) {
         if (key.starts_with(prefix)) {
             loaded->vitaLinear = true;
@@ -1518,6 +1518,89 @@ void Renderer::neoPlate(Rect rect,
     }
     if (well.a > 0) {
         neoPanel(cur, well, {0, 0, 0, 0}, ch, 0.f);
+    }
+}
+
+void Renderer::ftlChrome(Rect rect,
+                         SDL_Color border,
+                         SDL_Color glow,
+                         float chamfer,
+                         SDL_Color topFill,
+                         SDL_Color botFill) {
+    if (rect.w <= 0.f || rect.h <= 0.f) {
+        return;
+    }
+    // 1. Soft 2-ring outer cyan-mint ambient halo (matches Subset Games painted FTL chrome).
+    if (glow.a > 0) {
+        neoPanel({rect.x - 3.f, rect.y - 3.f, rect.w + 6.f, rect.h + 6.f},
+                 {glow.r, glow.g, glow.b, Uint8((int(glow.a) * 28) / 255)}, {0, 0, 0, 0},
+                 chamfer + 2.5f, 0.f);
+        neoPanel({rect.x - 1.5f, rect.y - 1.5f, rect.w + 3.f, rect.h + 3.f},
+                 {glow.r, glow.g, glow.b, Uint8((int(glow.a) * 58) / 255)}, {0, 0, 0, 0},
+                 chamfer + 1.f, 0.f);
+    }
+    // 2. Painted vertical-gradient translucent slate-teal glass body (single geometry call).
+    {
+        const Rect ro = transformed(rect);
+        const float s = std::abs(scale_);
+        const float c = std::clamp(chamfer * s, 0.f, std::min(ro.w, ro.h) * 0.45f);
+        const float x0 = ro.x;
+        const float y0 = ro.y;
+        const float x1 = ro.x + ro.w;
+        const float y1 = ro.y + ro.h;
+        const auto toFC = [&](SDL_Color col) {
+            return SDL_FColor{col.r / 255.f * tint_, col.g / 255.f * tint_,
+                              col.b / 255.f * tint_, col.a / 255.f};
+        };
+        const auto lerpFC = [](SDL_FColor a, SDL_FColor b, float t) {
+            return SDL_FColor{std::lerp(a.r, b.r, t), std::lerp(a.g, b.g, t),
+                              std::lerp(a.b, b.b, t), std::lerp(a.a, b.a, t)};
+        };
+        const SDL_FColor topFC = toFC(topFill);
+        const SDL_FColor botFC = toFC(botFill);
+        const float tTop = ro.h > 0.f ? c / ro.h : 0.f;
+        const float tBot = 1.f - tTop;
+        const SDL_FColor uFC = lerpFC(topFC, botFC, tTop);
+        const SDL_FColor lFC = lerpFC(topFC, botFC, tBot);
+        const SDL_Vertex verts[8] = {
+            {{x0 + c, y0}, topFC, {0, 0}}, {{x1 - c, y0}, topFC, {0, 0}},
+            {{x1, y0 + c}, uFC, {0, 0}},   {{x1, y1 - c}, lFC, {0, 0}},
+            {{x1 - c, y1}, botFC, {0, 0}}, {{x0 + c, y1}, botFC, {0, 0}},
+            {{x0, y1 - c}, lFC, {0, 0}},   {{x0, y0 + c}, uFC, {0, 0}},
+        };
+        static constexpr int idx[18] = {0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7};
+        check(SDL_RenderGeometry(renderer_, nullptr, verts, 8, idx, 18));
+    }
+    // 3. Subtle top metallic silver specular sheen inside the glass.
+    const float sheenW = std::max(0.f, rect.w - chamfer * 2.f - 2.f);
+    if (sheenW > 4.f) {
+        fill({rect.x + chamfer + 1.f, rect.y + 2.f, sheenW, 2.f}, {232, 242, 246, 46});
+    }
+    // 4. Recessed inner dark bevel + warm painted cream-mint frame.
+    if (rect.w > 6.f && rect.h > 6.f) {
+        neoPanel({rect.x + 1.5f, rect.y + 1.5f, rect.w - 3.f, rect.h - 3.f}, {0, 0, 0, 0},
+                 {10, 18, 22, 160}, std::max(0.f, chamfer - 1.f), 1.f);
+    }
+    neoPanel(rect, {0, 0, 0, 0}, border, chamfer, 1.5f);
+}
+
+void Renderer::ftlPip(Rect rect, SDL_Color fillCol, bool lit) {
+    if (rect.w <= 0.f || rect.h <= 0.f) {
+        return;
+    }
+    if (!lit) {
+        fill(rect, {16, 28, 34, 155});
+        fillRects({{rect.x, rect.y, rect.w, 1.f},
+                   {rect.x, rect.y + rect.h - 1.f, rect.w, 1.f},
+                   {rect.x, rect.y + 1.f, 1.f, std::max(0.f, rect.h - 2.f)},
+                   {rect.x + rect.w - 1.f, rect.y + 1.f, 1.f, std::max(0.f, rect.h - 2.f)}},
+                  {130, 165, 162, 130});
+        return;
+    }
+    fill(rect, fillCol);
+    if (rect.h >= 4.f) {
+        fill({rect.x, rect.y, rect.w, 1.5f}, {255, 255, 255, 78});
+        fill({rect.x, rect.y + rect.h - 1.f, rect.w, 1.f}, {0, 0, 0, 62});
     }
 }
 
