@@ -3342,8 +3342,18 @@ void Run::semantic(const std::string& target, const std::string& action) {
             return;
         }
         float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-        if (std::sscanf(target.c_str() + 14, "%f,%f,%f,%f", &x1, &y1, &x2, &y2) != 4) {
-            return;
+        {
+            const std::string_view spec = std::string_view(target).substr(14);
+            const auto c1 = spec.find(',');
+            const auto c2 = c1 == std::string_view::npos ? c1 : spec.find(',', c1 + 1);
+            const auto c3 = c2 == std::string_view::npos ? c2 : spec.find(',', c2 + 1);
+            if (c3 == std::string_view::npos) {
+                return;
+            }
+            x1 = std::stof(std::string(spec.substr(0, c1)));
+            y1 = std::stof(std::string(spec.substr(c1 + 1, c2 - c1 - 1)));
+            x2 = std::stof(std::string(spec.substr(c2 + 1, c3 - c2 - 1)));
+            y2 = std::stof(std::string(spec.substr(c3 + 1)));
         }
         const auto roomFor = [&](float lx, float ly) {
             for (const auto& r : enemy_.ship.rooms) {

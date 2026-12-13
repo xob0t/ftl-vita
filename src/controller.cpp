@@ -949,9 +949,10 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         const float ly1 = beamOrigin_.y - beamInfo_.enemyOrigin.y;
         const float lx2 = lx1 + std::cos(beamAngle_) * beamInfo_.length;
         const float ly2 = ly1 + std::sin(beamAngle_) * beamInfo_.length;
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "pad_fire_beam:%.1f,%.1f,%.1f,%.1f", lx1, ly1, lx2, ly2);
-        actions.push_back(PadAction::named(PadAction::Type::Semantic, buf, "click"));
+        const std::string spec = "pad_fire_beam:" + std::to_string(lx1) + "," +
+                                 std::to_string(ly1) + "," + std::to_string(lx2) + "," +
+                                 std::to_string(ly2);
+        actions.push_back(PadAction::named(PadAction::Type::Semantic, spec, "click"));
     } else if (nativeFlight && doorMode_ && pressed(PadButton::Confirm) && !helpLocked_) {
         device_ = Device::Pad;
         for (const auto& bd : borderDoors_) {
@@ -1556,22 +1557,15 @@ void Controller::drawFocus(Renderer& renderer) const {
         disc(renderer, beamOrigin_.x, beamOrigin_.y, 2.5f, teal);
         const int perRoom = std::max(0, beamInfo_.damage - beamInfo_.enemyShields);
         const int totalDmg = hits * perRoom;
-        char badge[64];
+        std::string badge;
         if (hits == 0) {
-            std::snprintf(badge, sizeof(badge), "NO ROOMS  (L-Stick move / R-Stick aim)");
+            badge = "NO ROOMS  (L-Stick move / R-Stick aim)";
         } else if (perRoom <= 0) {
-            std::snprintf(badge,
-                          sizeof(badge),
-                          "%d %s - BLOCKED BY SHIELDS",
-                          hits,
-                          hits == 1 ? "ROOM" : "ROOMS");
+            badge = std::to_string(hits) + (hits == 1 ? " ROOM - BLOCKED BY SHIELDS"
+                                                      : " ROOMS - BLOCKED BY SHIELDS");
         } else {
-            std::snprintf(badge,
-                          sizeof(badge),
-                          "%d %s - %d DMG",
-                          hits,
-                          hits == 1 ? "ROOM" : "ROOMS",
-                          totalDmg);
+            badge = std::to_string(hits) + (hits == 1 ? " ROOM - " : " ROOMS - ") +
+                    std::to_string(totalDmg) + " DMG";
         }
         const float bw = renderer.measure(font, badge) + 20;
         const float bx = std::clamp(
