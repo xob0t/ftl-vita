@@ -566,6 +566,23 @@ Texture& Renderer::image(const std::string& name) {
 std::unique_ptr<Texture> Renderer::upload(DecodedImage& image, const std::string& source) {
     auto loaded = texture(image.pixels.data(), image.w, image.h, false);
     loaded->source = source;
+#ifdef __vita__
+    // Fine UI glyphs and icons drop strokes under 0.75x nearest-neighbor scaling.
+    // Enable linear filtering for UI chrome, icons, buttons, and status glyphs.
+    const auto key = archiveKey(source);
+    static constexpr std::string_view linearPrefixes[] = {
+        "img/statusui/", "img/icons/",    "img/buttons/", "img/systemui/",
+        "img/upgradeui/", "img/storeui/", "img/map/",     "img/mouse/",
+        "img/combatui/", "img/warnings/", "img/box_",     "img/people/skill_",
+        "img/customizeui/"};
+    for (const auto prefix : linearPrefixes) {
+        if (key.starts_with(prefix)) {
+            loaded->vitaLinear = true;
+            check(SDL_SetTextureScaleMode(loaded->value, SDL_SCALEMODE_LINEAR));
+            break;
+        }
+    }
+#endif
     return loaded;
 }
 
@@ -1287,7 +1304,12 @@ void Renderer::draw(Texture& t, Rect d, const Rect* s, float tint, float alpha, 
         filtered(t, d, s ? *s : Rect{0, 0, float(t.w), float(t.h)}, tint, alpha);
         return;
     }
+#ifdef __vita__
+    check(SDL_SetTextureScaleMode(
+        t.value, (linear || t.vitaLinear) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST));
+#else
     check(SDL_SetTextureScaleMode(t.value, linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST));
+#endif
     auto c = Uint8(std::clamp(tint * tint_, 0.f, 1.f) * 255);
     check(SDL_SetTextureColorMod(t.value, c, c, c));
     check(SDL_SetTextureAlphaMod(t.value, Uint8(std::clamp(alpha, 0.f, 1.f) * 255)));
@@ -1365,6 +1387,81 @@ void Renderer::fillRects(const std::vector<Rect>& rects, SDL_Color c) {
         fill(r, c);
     }
 #endif
+}
+
+void Renderer::neoLine(SDL_FPoint a, SDL_FPoint b, float thickness, SDL_Color color) {
+    const float dx = b.x - a.x;
+    const float dy = b.y - a.y;
+    const float len = std::hypot(dx, dy);
+    if (len < 0.01f || thickness <= 0.f) {
+        return;
+    }
+    const float nx = -dy / len * (thickness * 0.5f);
+    const float ny = dx / len * (thickness * 0.5f);
+    polygon({{a.x + nx, a.y + ny},
+             {b.x + nx, b.y + ny},
+             {b.x - nx, b.y - ny},
+             {a.x - nx, a.y - ny}},
+            color);
+}
+
+void Renderer::neoPanel(
+    Rect rect, SDL_Color bg, SDL_Color border, float chamfer, float borderWidth) {
+    if (rect.w <= 0.f || rect.h <= 0.f) {
+        return;
+    }
+    const float c = std::clamp(chamfer, 0.f, std::min(rect.w, rect.h) * 0.45f);
+    const float x0 = rect.x;
+    const float y0 = rect.y;
+    const float x1 = rect.x + rect.w;
+    const float y1 = rect.y + rect.h;
+    if (c < 0.5f) {
+        if (bg.a > 0) {
+            fill(rect, bg);
+        }
+        if (border.a > 0 && borderWidth > 0.f) {
+            const float bw = borderWidth;
+            fillRects({{x0, y0, rect.w, bw},
+                       {x0, y1 - bw, rect.w, bw},
+                       {x0, y0, bw, rect.h},
+                       {x1 - bw, y0, bw, rect.h}},
+                      border);
+        }
+        return;
+    }
+    const std::vector<SDL_FPoint> pts{{x0 + c, y0},
+                                      {x1 - c, y0},
+                                      {x1, y0 + c},
+                                      {x1, y1 - c},
+                                      {x1 - c, y1},
+                                      {x0 + c, y1},
+                                      {x0, y1 - c},
+                                      {x0, y0 + c}};
+    if (bg.a > 0) {
+        polygon(pts, bg);
+    }
+    if (border.a > 0 && borderWidth > 0.f) {
+        for (std::size_t i = 0; i < pts.size(); ++i) {
+            neoLine(pts[i], pts[(i + 1) % pts.size()], borderWidth, border);
+        }
+    }
+}
+
+void Renderer::neoBar(
+    Rect rect, float ratio, SDL_Color fillCol, SDL_Color track, SDL_Color border) {
+    fill(rect, track);
+    const float clamped = std::clamp(ratio, 0.f, 1.f);
+    if (clamped > 0.f) {
+        fill({rect.x + 1.f, rect.y + 1.f, (rect.w - 2.f) * clamped, std::max(1.f, rect.h - 2.f)},
+             fillCol);
+    }
+    if (border.a > 0) {
+        fillRects({{rect.x, rect.y, rect.w, 1.f},
+                   {rect.x, rect.y + rect.h - 1.f, rect.w, 1.f},
+                   {rect.x, rect.y, 1.f, rect.h},
+                   {rect.x + rect.w - 1.f, rect.y, 1.f, rect.h}},
+                  border);
+    }
 }
 
 void Renderer::fill(Rect r, SDL_Color c) {
@@ -2170,7 +2267,7 @@ void Renderer::sprite(Texture& t,
     check(SDL_SetTextureAlphaMod(t.value, color.a));
 #ifdef __vita__
     check(SDL_SetTextureScaleMode(
-        t.value, angle != 0 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST));
+        t.value, (angle != 0 || t.vitaLinear) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST));
 #endif
     SDL_FRect source{src.x, src.y, src.w, src.h};
     SDL_FRect dest{dst.x, dst.y, dst.w, dst.h};

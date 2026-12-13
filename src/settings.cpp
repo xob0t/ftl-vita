@@ -289,12 +289,15 @@ Settings Settings::read(const std::filesystem::path& path) {
     result.gameplay.achievementPopups = j.value("achievement_popups", true);
 #ifdef __vita__
     result.gameplay.autoPauseMode = mode("auto_pause_mode", 2, 1);
+    result.gameplay.uiStyle = mode("ui_style", 1, 0);
 #else
     result.gameplay.autoPauseMode = mode("auto_pause_mode", 2, 0);
+    result.gameplay.uiStyle = mode("ui_style", 1, 1);
 #endif
+    result.gameplay.pursuitPlanner = j.value("pursuit_planner", true);
     result.controlPreset = mode("control_preset", 1, 0);
     result.touchMode = mode("touch_mode", 1, 0);
-    result.rearTouchMode = mode("rear_touch_mode", 2, 0);
+    result.rearTouchMode = mode("rear_touch_mode", 3, 0);
     result.swapConfirmCancel = j.value("swap_confirm_cancel", false);
     result.promptStyle = mode("prompt_style", 2, 0);
     result.perfOverlay = j.value("perf_overlay", false);
@@ -349,6 +352,8 @@ void Settings::write(const std::filesystem::path& path) const {
                           {"show_paths", gameplay.showPaths},
                           {"achievement_popups", gameplay.achievementPopups},
                           {"auto_pause_mode", gameplay.autoPauseMode},
+                          {"ui_style", gameplay.uiStyle},
+                          {"pursuit_planner", gameplay.pursuitPlanner},
                           {"control_preset", controlPreset},
                           {"touch_mode", touchMode},
                           {"rear_touch_mode", rearTouchMode},

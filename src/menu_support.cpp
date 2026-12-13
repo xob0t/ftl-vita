@@ -451,6 +451,8 @@ Json Menu::optionsState() const {
             {"show_paths", controls_.gameplay.showPaths},
             {"achievement_popups", controls_.gameplay.achievementPopups},
             {"auto_pause_mode", controls_.gameplay.autoPauseMode},
+            {"ui_style", controls_.gameplay.uiStyle},
+            {"pursuit_planner", controls_.gameplay.pursuitPlanner},
             {"control_preset", controls_.controlPreset},
             {"touch_mode", controls_.touchMode},
             {"rear_touch_mode", controls_.rearTouchMode},
@@ -621,6 +623,16 @@ bool Menu::supportAction(const std::string& target) {
             controls_.focusPause = !controls_.focusPause;
             return true;
         }
+        if (target == "option:ui_style") {
+            controls_.gameplay.uiStyle = (controls_.gameplay.uiStyle + 1) % 2;
+            syncOptions();
+            return true;
+        }
+        if (target == "option:pursuit_planner") {
+            controls_.gameplay.pursuitPlanner = !controls_.gameplay.pursuitPlanner;
+            syncOptions();
+            return true;
+        }
         if (target == "option:control_preset") {
             controls_.controlPreset = (controls_.controlPreset + 1) % 2;
             return true;
@@ -634,7 +646,7 @@ bool Menu::supportAction(const std::string& target) {
             return true;
         }
         if (target == "option:rear_touch") {
-            controls_.rearTouchMode = (controls_.rearTouchMode + 1) % 3;
+            controls_.rearTouchMode = (controls_.rearTouchMode + 1) % 4;
             return true;
         }
         if (target == "option:prompt_style") {
@@ -815,29 +827,33 @@ void Menu::supportClick(float x, float y) {
             return;
         }
 #ifdef __vita__
-        if (Rect{262, 217, 370, 34}.contains(x, y)) {
+        if (Rect{262, 212, 370, 30}.contains(x, y)) {
+            supportAction("option:ui_style");
+        } else if (Rect{262, 242, 370, 30}.contains(x, y)) {
             supportAction("option:control_preset");
-        } else if (Rect{262, 251, 370, 34}.contains(x, y)) {
+        } else if (Rect{262, 272, 370, 30}.contains(x, y)) {
             supportAction("option:swap_confirm");
-        } else if (Rect{262, 285, 370, 34}.contains(x, y)) {
+        } else if (Rect{262, 302, 370, 30}.contains(x, y)) {
             supportAction("option:touch_mode");
-        } else if (Rect{262, 319, 370, 34}.contains(x, y)) {
+        } else if (Rect{262, 332, 370, 30}.contains(x, y)) {
             supportAction("option:rear_touch");
-        } else if (Rect{262, 353, 370, 34}.contains(x, y)) {
+        } else if (Rect{262, 362, 370, 30}.contains(x, y)) {
             supportAction("option:prompt_style");
-        } else if (Rect{262, 387, 370, 34}.contains(x, y)) {
+        } else if (Rect{262, 392, 370, 30}.contains(x, y)) {
             supportAction("option:language");
-        } else if (Rect{662, 217, 370, 34}.contains(x, y)) {
+        } else if (Rect{662, 212, 370, 30}.contains(x, y)) {
             supportAction("option:auto_pause");
-        } else if (Rect{662, 251, 370, 34}.contains(x, y)) {
+        } else if (Rect{662, 242, 370, 30}.contains(x, y)) {
+            supportAction("option:pursuit_planner");
+        } else if (Rect{662, 272, 370, 30}.contains(x, y)) {
             supportAction("option:dynamic_background");
-        } else if (Rect{662, 285, 370, 34}.contains(x, y)) {
+        } else if (Rect{662, 302, 370, 30}.contains(x, y)) {
             supportAction("option:colorblind");
-        } else if (Rect{662, 319, 370, 34}.contains(x, y)) {
+        } else if (Rect{662, 332, 370, 30}.contains(x, y)) {
             supportAction("option:show_paths");
-        } else if (Rect{662, 353, 370, 34}.contains(x, y)) {
+        } else if (Rect{662, 362, 370, 30}.contains(x, y)) {
             supportAction("option:achievement_popup");
-        } else if (Rect{662, 387, 370, 34}.contains(x, y)) {
+        } else if (Rect{662, 392, 370, 30}.contains(x, y)) {
             supportAction("option:perf_overlay");
         }
 #else
@@ -885,26 +901,30 @@ void Menu::optionsRender() {
         }
         return label;
     };
-    const std::array<std::string, 6> video{
+    const std::array<std::string, 7> video{
+        std::string("UI Style: ") +
+            (controls_.gameplay.uiStyle == 0 ? "Neo-Tactical" : "Classic"),
         std::string("Control Style: ") +
             (controls_.controlPreset == 0 ? "Console Native" : "Classic"),
         std::string("Confirm Button: ") +
             (controls_.swapConfirmCancel ? "Circle (JP)" : "Cross"),
         std::string("Front Touch: ") + (controls_.touchMode == 0 ? "Hybrid" : "Pad Only"),
         std::string("Rear Touch: ") +
-            (controls_.rearTouchMode == 0 ? "Off"
+            (controls_.rearTouchMode == 0   ? "Off"
              : controls_.rearTouchMode == 1 ? "Autofire / Cloak"
-                                            : "Cursor Boost"),
+             : controls_.rearTouchMode == 2 ? "Cursor Boost"
+                                            : "Evade Shift"),
         std::string("Button Prompts: ") +
-            (controls_.promptStyle == 0 ? "Full"
+            (controls_.promptStyle == 0   ? "Full"
              : controls_.promptStyle == 1 ? "Compact"
                                           : "Off"),
         texts_.get("change_language", locale_)};
     std::vector<std::string> gameplay{
         std::string("Auto-Pause: ") +
-            (controls_.gameplay.autoPauseMode == 0 ? "Off"
+            (controls_.gameplay.autoPauseMode == 0   ? "Off"
              : controls_.gameplay.autoPauseMode == 1 ? "Combat Start"
                                                      : "Tactical"),
+        std::string("Pursuit Planner: ") + (controls_.gameplay.pursuitPlanner ? "On" : "Off"),
         formatted("dynamic_back", texts_.get(controls_.gameplay.lowend ? "off" : "on", locale_)),
         formatted("colorblind",
                   texts_.get(controls_.gameplay.colorblind ? "enabled" : "disabled", locale_)),
@@ -915,11 +935,11 @@ void Menu::optionsRender() {
             texts_.get(controls_.gameplay.achievementPopups ? "enabled" : "disabled", locale_)),
         std::string("Perf Overlay: ") + (controls_.perfOverlay ? "On" : "Off")};
     for (int column = 0; column < 2; ++column) {
-        const int count = column == 0 ? 6 : static_cast<int>(gameplay.size());
+        const int count = column == 0 ? 7 : static_cast<int>(gameplay.size());
         for (int row = 0; row < count; ++row) {
             const float x = 262.f + 400.f * column;
-            const float y = 227.f + 34.f * row;
-            const auto color = Rect{x, y - 10, 370, 34}.contains(mouseX_, mouseY_)
+            const float y = 219.f + 30.f * row;
+            const auto color = Rect{x, y - 7, 370, 30}.contains(mouseX_, mouseY_)
                                    ? SDL_Color{243, 255, 80, 255}
                                    : SDL_Color{255, 255, 255, 255};
             const auto& label = column == 0 ? video[static_cast<std::size_t>(row)]

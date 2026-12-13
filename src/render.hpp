@@ -38,6 +38,9 @@ struct Texture {
     int w = 0;
     int h = 0;
     bool missingGraphic = false;
+#ifdef __vita__
+    bool vitaLinear = false;
+#endif
 
     Texture() = default;
     Texture(const Texture&) = delete;
@@ -339,6 +342,17 @@ public:
                         SDL_Color color = {255, 255, 255, 255});
     void fill(Rect r, SDL_Color color);
     void fillRects(const std::vector<Rect>& rects, SDL_Color color);
+    void neoPanel(Rect rect,
+                  SDL_Color fill,
+                  SDL_Color border,
+                  float chamfer = 7.f,
+                  float borderWidth = 1.5f);
+    void neoBar(Rect rect,
+                float ratio,
+                SDL_Color fill,
+                SDL_Color track = {16, 30, 36, 220},
+                SDL_Color border = {120, 155, 160, 150});
+    void neoLine(SDL_FPoint a, SDL_FPoint b, float thickness, SDL_Color color);
     void texturedLine(Texture& texture, SDL_FPoint from, SDL_FPoint to, SDL_Color color);
     void polygon(const std::vector<SDL_FPoint>& points, SDL_Color color);
     void texturedPie(const std::string& name,

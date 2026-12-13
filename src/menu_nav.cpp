@@ -93,18 +93,23 @@ NavScreen Menu::supportNavigation() {
             item(screen, id, {x, y, 370, 34});
         };
 #ifdef __vita__
-        row("option:control_preset", 262, 217);
-        row("option:swap_confirm", 262, 251);
-        row("option:touch_mode", 262, 285);
-        row("option:rear_touch", 262, 319);
-        row("option:prompt_style", 262, 353);
-        row("option:language", 262, 387);
-        row("option:auto_pause", 662, 217);
-        row("option:dynamic_background", 662, 251);
-        row("option:colorblind", 662, 285);
-        row("option:show_paths", 662, 319);
-        row("option:achievement_popup", 662, 353);
-        row("option:perf_overlay", 662, 387);
+        const auto vrow = [&](const char* id, float x, float y) {
+            item(screen, id, {x, y, 370, 30});
+        };
+        vrow("option:ui_style", 262, 212);
+        vrow("option:control_preset", 262, 242);
+        vrow("option:swap_confirm", 262, 272);
+        vrow("option:touch_mode", 262, 302);
+        vrow("option:rear_touch", 262, 332);
+        vrow("option:prompt_style", 262, 362);
+        vrow("option:language", 262, 392);
+        vrow("option:auto_pause", 662, 212);
+        vrow("option:pursuit_planner", 662, 242);
+        vrow("option:dynamic_background", 662, 272);
+        vrow("option:colorblind", 662, 302);
+        vrow("option:show_paths", 662, 332);
+        vrow("option:achievement_popup", 662, 362);
+        vrow("option:perf_overlay", 662, 392);
 #else
         row("option:fullscreen", 262, 217);
         row("option:vsync", 262, 251);
@@ -145,7 +150,7 @@ NavScreen Menu::supportNavigation() {
              "support:close",
              supportButtonRect(texts_.get("button_close", locale_), 1019, 441, 103));
 #ifdef __vita__
-        screen.initial = "option:control_preset";
+        screen.initial = "option:ui_style";
 #else
         screen.initial = "option:fullscreen";
 #endif
