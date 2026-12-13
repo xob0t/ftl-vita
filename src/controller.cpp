@@ -128,7 +128,7 @@ void Controller::pointerActivity(float x, float y) {
 }
 
 bool Controller::hidesPointer() const {
-    return device_ == Device::Pad && focusVisible_ && hasFocusItem_ && !pointerOnly_;
+    return device_ == Device::Pad && ((focusVisible_ && hasFocusItem_) || passive_) && !pointerOnly_;
 }
 
 int Controller::find(const NavScreen& screen, const std::string& id) const {
@@ -401,6 +401,7 @@ std::vector<PadAction> Controller::update(const PadInput& input,
     }
     ensureFocus(screen);
     flight_ = screen.flight;
+    passive_ = screen.passive;
     pointerOnly_ = screen.pointerOnly;
     promptPlace_ = screen.prompts;
 
@@ -936,7 +937,7 @@ void Controller::draw(Renderer& renderer) const {
     if (flight_) {
         rows = {{"Left stick", "Move between rooms, crew and controls"},
                 {"Right stick", "Free cursor for fine aim (beams, doors)"},
-                {name(PadButton::Confirm), "Select/cycle crew / move / target / power up"},
+                {name(PadButton::Confirm), "Select/cycle crew, move, target, power"},
                 {name(PadButton::Cancel), "Move crew here / power down / disarm"},
                 {"D-pad up, right, down, left", "Weapons 1, 2, 3, 4"},
                 {name(PadButton::North), "Pause"},

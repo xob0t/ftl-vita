@@ -223,6 +223,7 @@ private:
     NavScreen::Prompts promptPlace_ = NavScreen::Prompts::BottomRight;
     bool flight_ = false;
     bool hasFocusItem_ = false;
+    bool passive_ = false;
     bool pointerOnly_ = false;
 
     int find(const NavScreen& screen, const std::string& id) const;
