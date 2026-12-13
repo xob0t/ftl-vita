@@ -106,6 +106,14 @@ public:
         return style_;
     }
 
+    void classicMode(bool classic) {
+        classicMode_ = classic;
+    }
+
+    bool classicMode() const {
+        return classicMode_;
+    }
+
     // One frame: compares the snapshot with the previous one and returns the
     // actions to apply. `screen` describes the screen as it is now.
     std::vector<PadAction> update(const PadInput& input, double seconds, const NavScreen& screen);
@@ -148,6 +156,22 @@ public:
 
     bool helpVisible() const {
         return help_;
+    }
+
+    NavZone activeZone() const {
+        return activeZone_;
+    }
+
+    bool lStripVisible() const {
+        return lStripVisible_;
+    }
+
+    bool radialOpen() const {
+        return radialOpen_;
+    }
+
+    int radialIndex() const {
+        return radialIndex_;
     }
 
     SDL_FPoint cursor() const {
@@ -205,13 +229,32 @@ private:
     bool carryPending_ = false;
     bool carrying_ = false;
     std::string carrySource_;
-    // L button on flight HUD: tap cycles crew, hold selects all crew.
+    // L button on flight HUD: tap cycles crew, hold opens L command strip.
     double lHeld_ = -1;
     bool lAllFired_ = false;
-    // Select: hold for help, chord with other buttons.
+    bool lChorded_ = false;
+    bool lStripVisible_ = false;
+    bool allCrewSelected_ = false;
+    // R button on flight HUD: tap toggles 1D Power Rail, hold opens Ability Radial Wheel.
+    double rHeld_ = -1;
+    bool rChorded_ = false;
+    bool radialOpen_ = false;
+    bool radialFired_ = false;
+    int radialIndex_ = -1;
+    std::vector<RadialEntry> radialItems_;
+    // Console-native flight focus zones & auto-target snap.
+    bool classicMode_ = false;
+    NavZone activeZone_ = NavZone::PlayerShip;
+    bool wasArmed_ = false;
+    bool enemyPresent_ = false;
+    std::string lastPlayerFocus_;
+    std::string lastEnemyFocus_;
+    std::string lastRailFocus_;
+    // Select: tap toggles help, hold peeks help, chord with other buttons.
     double selectHeld_ = -1;
     bool chorded_ = false;
     bool help_ = false;
+    bool helpLocked_ = false;
     bool perfToggle_ = false;
     bool perfCombo_ = false;
     SDL_FPoint lastMove_{-1, -1};

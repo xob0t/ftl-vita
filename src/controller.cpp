@@ -266,6 +266,14 @@ void Controller::enterScreen(const NavScreen& screen, std::vector<PadAction>& ac
     }
     focus_ = wanted;
     focusRect_ = screen.items[std::size_t(find(screen, wanted))].rect;
+    if (screen.flight && !classicMode_) {
+        const auto z = screen.items[std::size_t(find(screen, wanted))].zone;
+        activeZone_ = (z == NavZone::EnemyShip || z == NavZone::PowerRail) ? z : NavZone::PlayerShip;
+        if (activeZone_ == NavZone::PlayerShip) {
+            lastPlayerFocus_ = wanted;
+        }
+        wasArmed_ = screen.armed;
+    }
     if (device_ == Device::Pad) {
         focusVisible_ = true;
         moveTo(screen.items[std::size_t(find(screen, wanted))].centre(), actions);
@@ -337,17 +345,76 @@ void Controller::navigate(const NavScreen& screen,
         return;
     }
     std::vector<bool> allowed;
+    const bool useFilter = carrying_ || (screen.flight && !classicMode_);
+    if (screen.flight && !classicMode_ && activeZone_ == NavZone::PowerRail) {
+        if (dy < 0) {
+            // Pushing up off the 1D Power Rail returns directly to the ship.
+            const NavZone dest =
+                (screen.armed && screen.enemyPresent && !screen.selfOnlyAim) ? NavZone::EnemyShip
+                                                                             : NavZone::PlayerShip;
+            activeZone_ = dest;
+            const std::string& mem =
+                dest == NavZone::EnemyShip ? lastEnemyFocus_ : lastPlayerFocus_;
+            int destIdx = find(screen, mem);
+            if (destIdx < 0) {
+                for (std::size_t i = 0; i < screen.items.size(); ++i) {
+                    if (screen.items[i].zone == dest) {
+                        destIdx = int(i);
+                        break;
+                    }
+                }
+            }
+            if (destIdx >= 0) {
+                focus_ = screen.items[std::size_t(destIdx)].id;
+                focusRect_ = screen.items[std::size_t(destIdx)].rect;
+                moveTo(screen.items[std::size_t(destIdx)].centre(), actions);
+            }
+            return;
+        }
+        if (dx != 0 && !screen.powerRailIds.empty()) {
+            int pos = -1;
+            for (std::size_t i = 0; i < screen.powerRailIds.size(); ++i) {
+                if (screen.powerRailIds[i] == focus_) {
+                    pos = int(i);
+                    break;
+                }
+            }
+            const int n = int(screen.powerRailIds.size());
+            const int nextPos =
+                pos < 0 ? 0 : std::clamp(pos + (dx > 0 ? 1 : -1), 0, n - 1);
+            const int nextIdx = find(screen, screen.powerRailIds[std::size_t(nextPos)]);
+            if (nextIdx >= 0) {
+                focus_ = screen.items[std::size_t(nextIdx)].id;
+                focusRect_ = screen.items[std::size_t(nextIdx)].rect;
+                lastRailFocus_ = focus_;
+                moveTo(screen.items[std::size_t(nextIdx)].centre(), actions);
+            }
+        }
+        return;
+    }
     if (carrying_) {
         allowed.resize(screen.items.size());
         for (std::size_t i = 0; i < screen.items.size(); ++i) {
             allowed[i] = screen.items[i].has(NavItem::DropTarget) ||
                          screen.items[i].id == carrySource_;
         }
+    } else if (screen.flight && !classicMode_) {
+        allowed.resize(screen.items.size());
+        for (std::size_t i = 0; i < screen.items.size(); ++i) {
+            allowed[i] = screen.items[i].zone == activeZone_;
+        }
     }
-    const int next = neighbour(screen.items, current, dx, dy, carrying_ ? &allowed : nullptr);
+    const int next = neighbour(screen.items, current, dx, dy, useFilter ? &allowed : nullptr);
     if (next >= 0) {
         focus_ = screen.items[std::size_t(next)].id;
         focusRect_ = screen.items[std::size_t(next)].rect;
+        if (screen.flight && !classicMode_) {
+            if (activeZone_ == NavZone::PlayerShip) {
+                lastPlayerFocus_ = focus_;
+            } else if (activeZone_ == NavZone::EnemyShip) {
+                lastEnemyFocus_ = focus_;
+            }
+        }
         moveTo(screen.items[std::size_t(next)].centre(), actions);
     }
 }
@@ -382,8 +449,16 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         confirmHeld_ = carrying_ = carryPending_ = false;
         lHeld_ = -1;
         lAllFired_ = false;
+        lChorded_ = false;
+        lStripVisible_ = false;
+        rHeld_ = -1;
+        rChorded_ = false;
+        radialOpen_ = false;
+        radialFired_ = false;
+        radialIndex_ = -1;
         previous_ = {};
         help_ = false;
+        helpLocked_ = false;
         selectHeld_ = -1;
         prompts_.clear();
         return actions;
@@ -404,13 +479,27 @@ std::vector<PadAction> Controller::update(const PadInput& input,
     passive_ = screen.passive;
     pointerOnly_ = screen.pointerOnly;
     promptPlace_ = screen.prompts;
+    enemyPresent_ = screen.enemyPresent;
+    allCrewSelected_ = screen.allCrewSelected;
 
-    // Select is the chord modifier; held alone it shows the controls card.
+    // Select is the chord modifier; tap toggles help, hold peeks help.
     const bool select = input.held(PadButton::Select);
     const bool shift = select || input.held(PadButton::Shift);
+    bool helpDismissed = false;
+    if (helpLocked_ && (pressed(PadButton::Cancel) || pressed(PadButton::Select))) {
+        helpLocked_ = false;
+        helpDismissed = true;
+        if (pressed(PadButton::Select)) {
+            chorded_ = true;
+        }
+    }
     if (select) {
         selectHeld_ = selectHeld_ < 0 ? 0 : selectHeld_ + seconds;
     } else {
+        if (previous_.held(PadButton::Select) && !chorded_ && !helpDismissed &&
+            selectHeld_ >= 0 && selectHeld_ < helpDelay) {
+            helpLocked_ = true;
+        }
         selectHeld_ = -1;
         chorded_ = false;
     }
@@ -438,6 +527,150 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         perfCombo_ = false;
     }
 
+    const auto jumpFocus = [&](const std::string& id) {
+        const int idx = find(screen, id);
+        if (idx >= 0) {
+            device_ = Device::Pad;
+            focus_ = id;
+            focusRect_ = screen.items[std::size_t(idx)].rect;
+            focusVisible_ = true;
+            cursorActive_ = false;
+            hasFocusItem_ = true;
+            if (screen.flight && !classicMode_) {
+                const auto z = screen.items[std::size_t(idx)].zone;
+                if (z == NavZone::PlayerShip || z == NavZone::EnemyShip || z == NavZone::PowerRail) {
+                    activeZone_ = z;
+                    if (z == NavZone::PlayerShip) {
+                        lastPlayerFocus_ = id;
+                    } else if (z == NavZone::EnemyShip) {
+                        lastEnemyFocus_ = id;
+                    } else if (z == NavZone::PowerRail) {
+                        lastRailFocus_ = id;
+                    }
+                }
+            }
+            moveTo(screen.items[std::size_t(idx)].centre(), actions);
+        }
+    };
+    const auto jumpToZone = [&](NavZone zone) {
+        activeZone_ = zone;
+        const std::string& mem = zone == NavZone::EnemyShip ? lastEnemyFocus_
+                                 : zone == NavZone::PowerRail ? lastRailFocus_
+                                                              : lastPlayerFocus_;
+        if (!mem.empty() && find(screen, mem) >= 0) {
+            jumpFocus(mem);
+            return;
+        }
+        if (zone == NavZone::PowerRail && !screen.powerRailIds.empty()) {
+            jumpFocus(screen.powerRailIds.front());
+            return;
+        }
+        for (const auto& entry : screen.items) {
+            if (entry.zone == zone) {
+                jumpFocus(entry.id);
+                return;
+            }
+        }
+    };
+    const auto fireRadial = [&](int idx) {
+        if (idx < 0 || idx >= int(screen.radial.size())) {
+            return;
+        }
+        const auto& entry = screen.radial[std::size_t(idx)];
+        if (!entry.enabled) {
+            return;
+        }
+        if (!entry.hotkey.empty()) {
+            actions.push_back(PadAction::named(PadAction::Type::Hotkey, entry.hotkey));
+        } else if (!entry.semantic.empty()) {
+            actions.push_back(PadAction::named(PadAction::Type::Semantic, entry.semantic, "click"));
+        }
+    };
+
+    // Console-native flight zone maintenance & auto-target snap.
+    const bool nativeFlight = screen.flight && !classicMode_;
+    if (nativeFlight) {
+        if (activeZone_ == NavZone::Any || activeZone_ == NavZone::Hud) {
+            activeZone_ = NavZone::PlayerShip;
+        }
+        if (activeZone_ == NavZone::EnemyShip && !screen.enemyPresent) {
+            jumpToZone(NavZone::PlayerShip);
+        }
+        if (screen.armed && !wasArmed_) {
+            if (screen.enemyPresent && !screen.selfOnlyAim) {
+                jumpToZone(NavZone::EnemyShip);
+            } else if (screen.selfOnlyAim) {
+                jumpToZone(NavZone::PlayerShip);
+            }
+        }
+        wasArmed_ = screen.armed;
+    } else {
+        wasArmed_ = false;
+        lStripVisible_ = false;
+        radialOpen_ = false;
+        radialIndex_ = -1;
+        radialFired_ = false;
+    }
+
+    // Track L/R hold states for console-native flight chords & radial wheel.
+    bool lModifier = false;
+    bool rModifier = false;
+    const bool prevRadialOpen = radialOpen_;
+    const int prevRadialIndex = radialIndex_;
+    if (nativeFlight) {
+        if (chord(PadButton::L)) {
+            lHeld_ = -1;
+            lChorded_ = true;
+            actions.push_back(PadAction::named(PadAction::Type::Hotkey, "autofire"));
+        } else if (pressed(PadButton::L) && !select) {
+            lHeld_ = 0;
+            lChorded_ = false;
+        } else if (input.held(PadButton::L) && !select && lHeld_ >= 0) {
+            lHeld_ += seconds;
+        }
+        lModifier = input.held(PadButton::L) && !select && lHeld_ >= 0;
+        lStripVisible_ = lModifier && lHeld_ >= 0.14;
+
+        if (chord(PadButton::R)) {
+            rHeld_ = -1;
+            rChorded_ = true;
+            actions.push_back(PadAction::named(PadAction::Type::Hotkey, "activate_cloak"));
+        } else if (pressed(PadButton::R) && !select) {
+            rHeld_ = 0;
+            rChorded_ = false;
+            radialIndex_ = -1;
+            radialFired_ = false;
+        } else if (input.held(PadButton::R) && !select && rHeld_ >= 0) {
+            rHeld_ += seconds;
+        }
+        rModifier = input.held(PadButton::R) && !select && rHeld_ >= 0;
+        const float lsMag = std::hypot(input.leftX, input.leftY);
+        radialItems_ = screen.radial;
+        radialOpen_ = rModifier && !screen.radial.empty() && (rHeld_ >= 0.14 || lsMag > 0.35f);
+        if (radialOpen_) {
+            if (lsMag > 0.35f) {
+                constexpr float pi = 3.14159265358979323846f;
+                float ang = std::atan2(input.leftY, input.leftX) + pi * 0.5f;
+                if (ang < 0) {
+                    ang += 2.f * pi;
+                }
+                const int n = int(screen.radial.size());
+                radialIndex_ = int(std::floor((ang / (2.f * pi)) * float(n) + 0.5f)) % n;
+                rChorded_ = true;
+            } else if (lsMag < 0.25f) {
+                radialIndex_ = -1;
+            }
+        } else if (!rModifier) {
+            radialIndex_ = -1;
+        }
+    } else {
+        rHeld_ = -1;
+        rChorded_ = false;
+        radialOpen_ = false;
+        radialFired_ = false;
+        radialIndex_ = -1;
+    }
+
     // Free cursor on the right stick.
     {
         const float speed = cursorSpeed * (input.boost ? cursorBoost : 1.f) *
@@ -455,21 +688,24 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         }
     }
 
-    // Directions: the D-pad (outside the flight HUD) and the left stick.
+    // Directions: the D-pad (outside the flight HUD) and the left stick
+    // (suppressed while the Hold-R radial wheel owns the left stick).
     int dx = 0;
     int dy = 0;
-    if (!screen.flight && !select) {
-        dx = input.held(PadButton::Right) - input.held(PadButton::Left);
-        dy = input.held(PadButton::Down) - input.held(PadButton::Up);
-        if (dx != 0 && dy != 0) {
-            dy = 0;
+    if (!radialOpen_) {
+        if (!screen.flight && !select) {
+            dx = input.held(PadButton::Right) - input.held(PadButton::Left);
+            dy = input.held(PadButton::Down) - input.held(PadButton::Up);
+            if (dx != 0 && dy != 0) {
+                dy = 0;
+            }
         }
-    }
-    if (dx == 0 && dy == 0 && std::hypot(input.leftX, input.leftY) > stickPush) {
-        if (std::abs(input.leftX) > std::abs(input.leftY)) {
-            dx = input.leftX > 0 ? 1 : -1;
-        } else {
-            dy = input.leftY > 0 ? 1 : -1;
+        if (dx == 0 && dy == 0 && std::hypot(input.leftX, input.leftY) > stickPush) {
+            if (std::abs(input.leftX) > std::abs(input.leftY)) {
+                dx = input.leftX > 0 ? 1 : -1;
+            } else {
+                dy = input.leftY > 0 ? 1 : -1;
+            }
         }
     }
     if (dx == 0 && dy == 0) {
@@ -505,21 +741,20 @@ std::vector<PadAction> Controller::update(const PadInput& input,
 
     const int focusIndex = focusVisible_ ? find(screen, focus_) : -1;
     const NavItem* item = focusIndex >= 0 ? &screen.items[std::size_t(focusIndex)] : nullptr;
-    const auto jumpFocus = [&](const std::string& id) {
-        const int idx = find(screen, id);
-        if (idx >= 0) {
-            device_ = Device::Pad;
-            focus_ = id;
-            focusRect_ = screen.items[std::size_t(idx)].rect;
-            focusVisible_ = true;
-            cursorActive_ = false;
-            hasFocusItem_ = true;
-            moveTo(screen.items[std::size_t(idx)].centre(), actions);
-        }
-    };
 
     // Cross.
-    if (pressed(PadButton::Confirm)) {
+    if (nativeFlight && lModifier && pressed(PadButton::Confirm)) {
+        device_ = Device::Pad;
+        lChorded_ = true;
+        actions.push_back(PadAction::named(PadAction::Type::Hotkey, "loadPositions"));
+    } else if (nativeFlight && radialOpen_ && pressed(PadButton::Confirm)) {
+        device_ = Device::Pad;
+        if (radialIndex_ >= 0 && !radialFired_) {
+            fireRadial(radialIndex_);
+            radialFired_ = true;
+            rChorded_ = true;
+        }
+    } else if (pressed(PadButton::Confirm) && !helpLocked_) {
         device_ = Device::Pad;
         if (select) {
             chorded_ = true;
@@ -588,10 +823,17 @@ std::vector<PadAction> Controller::update(const PadInput& input,
     }
 
     // Circle: put back, abort a held press, right click in flight, else back.
-    if (screen.flight && chord(PadButton::Cancel)) {
+    if (helpDismissed) {
+        // Consumed dismissing the toggled controls card.
+    } else if (nativeFlight && lModifier && pressed(PadButton::Cancel)) {
+        device_ = Device::Pad;
+        lChorded_ = true;
+        actions.push_back(
+            PadAction::named(PadAction::Type::Semantic, "pad_crew_toggle_all", "click"));
+    } else if (screen.flight && chord(PadButton::Cancel)) {
         device_ = Device::Pad;
         actions.push_back(PadAction::named(PadAction::Type::Semantic, "pad_crew_clear", "click"));
-    } else if (pressed(PadButton::Cancel) && !chord(PadButton::Cancel)) {
+    } else if (pressed(PadButton::Cancel) && !chord(PadButton::Cancel) && !radialOpen_) {
         device_ = Device::Pad;
         if (carrying_) {
             carrying_ = false;
@@ -603,10 +845,16 @@ std::vector<PadAction> Controller::update(const PadInput& input,
             actions.push_back(PadAction::at(PadAction::Type::CancelPointer, 0, 0));
         } else if (screen.passive) {
             back(screen, actions);
+        } else if (nativeFlight && activeZone_ == NavZone::PowerRail && !screen.armed &&
+                   (!item || !item->has(NavItem::RightClick))) {
+            jumpToZone(NavZone::PlayerShip);
         } else if (screen.flight || (item && item->has(NavItem::RightClick)) ||
                    (screen.pointerOnly && screen.back.kind == NavBack::Kind::RightClick)) {
             const auto point = target(screen);
             actions.push_back(PadAction::at(PadAction::Type::RightClick, point.x, point.y));
+            if (nativeFlight && screen.armed && activeZone_ == NavZone::EnemyShip) {
+                jumpToZone(NavZone::PlayerShip);
+            }
         } else {
             back(screen, actions);
         }
@@ -628,60 +876,126 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         actions.push_back(PadAction::named(PadAction::Type::Hotkey, name));
     };
     if (screen.flight) {
-        // Weapons on the D-pad; Select + D-pad: drones 1-3, return to stations.
+        // Weapons on the D-pad; R + D-pad (console native) or Select + D-pad:
+        // drones 1-3 and autofire / return to stations.
         constexpr std::array<std::pair<PadButton, const char*>, 4> weapons{
             {{PadButton::Up, "weapon1"},
              {PadButton::Right, "weapon2"},
              {PadButton::Down, "weapon3"},
              {PadButton::Left, "weapon4"}}};
-        constexpr std::array<std::pair<PadButton, const char*>, 4> chorded{
+        constexpr std::array<std::pair<PadButton, const char*>, 4> selectChorded{
             {{PadButton::Up, "drone1"},
              {PadButton::Right, "drone2"},
              {PadButton::Down, "drone3"},
              {PadButton::Left, "loadPositions"}}};
+        constexpr std::array<std::pair<PadButton, const char*>, 4> rChorded{
+            {{PadButton::Up, "drone1"},
+             {PadButton::Right, "drone2"},
+             {PadButton::Down, "drone3"},
+             {PadButton::Left, "autofire"}}};
         for (std::size_t i = 0; i < weapons.size(); ++i) {
             if (chord(weapons[i].first)) {
-                hotkey(chorded[i].second);
-            } else if (pressed(weapons[i].first) && !select) {
+                hotkey(selectChorded[i].second);
+            } else if (nativeFlight && rModifier && pressed(weapons[i].first)) {
+                rChorded_ = true;
+                hotkey(rChorded[i].second);
+            } else if (pressed(weapons[i].first) && !select && !rModifier && !lModifier) {
                 hotkey(weapons[i].second);
             }
         }
-        if (chord(PadButton::L)) {
-            hotkey("autofire");
-            lHeld_ = -1;
-            lAllFired_ = true;
-        } else if (pressed(PadButton::L)) {
-            actions.push_back(
-                PadAction::named(PadAction::Type::Semantic, "pad_crew_cycle", "click"));
-            if (!screen.nextCrewFocus.empty()) {
-                jumpFocus(screen.nextCrewFocus);
+        if (nativeFlight) {
+            // Release L: tap cycles crew & focuses their room.
+            if (released(PadButton::L) && lHeld_ >= 0) {
+                if (!lChorded_) {
+                    actions.push_back(
+                        PadAction::named(PadAction::Type::Semantic, "pad_crew_cycle", "click"));
+                    if (!screen.nextCrewFocus.empty()) {
+                        jumpFocus(screen.nextCrewFocus);
+                    }
+                }
+                lHeld_ = -1;
+                lChorded_ = false;
+                lStripVisible_ = false;
             }
-            lHeld_ = 0;
-            lAllFired_ = false;
-        } else if (input.held(PadButton::L) && !select && !lAllFired_ && lHeld_ >= 0) {
-            lHeld_ += seconds;
-            if (lHeld_ >= 0.28) {
-                hotkey("crew_all");
+            // Release R: activate radial selection if highlighted, else tap toggles 1D Power Rail.
+            if (released(PadButton::R) && rHeld_ >= 0) {
+                if (prevRadialOpen && prevRadialIndex >= 0 && !radialFired_) {
+                    fireRadial(prevRadialIndex);
+                } else if (!rChorded_ && rHeld_ < 0.25) {
+                    if (activeZone_ != NavZone::PowerRail) {
+                        jumpToZone(NavZone::PowerRail);
+                    } else {
+                        jumpToZone(screen.armed && screen.enemyPresent && !screen.selfOnlyAim
+                                       ? NavZone::EnemyShip
+                                       : NavZone::PlayerShip);
+                    }
+                }
+                rHeld_ = -1;
+                rChorded_ = false;
+                radialOpen_ = false;
+                radialFired_ = false;
+                radialIndex_ = -1;
+            }
+            // Face buttons with L modifier vs normal flight.
+            if (chord(PadButton::West)) {
+                hotkey("activate_battery");
+            } else if (lModifier && pressed(PadButton::West)) {
+                lChorded_ = true;
+                hotkey("jump");
+            } else if (pressed(PadButton::West) && !select && !radialOpen_) {
+                if (screen.enemyPresent) {
+                    jumpToZone(activeZone_ == NavZone::EnemyShip ? NavZone::PlayerShip
+                                                                 : NavZone::EnemyShip);
+                } else {
+                    hotkey("jump");
+                }
+            }
+            if (chord(PadButton::North)) {
+                hotkey("savePositions");
+            } else if (lModifier && pressed(PadButton::North)) {
+                lChorded_ = true;
+                hotkey("ship_info");
+            } else if (pressed(PadButton::North) && !select && !radialOpen_) {
+                hotkey("pause");
+            }
+        } else {
+            if (chord(PadButton::L)) {
+                hotkey("autofire");
+                lHeld_ = -1;
                 lAllFired_ = true;
+            } else if (pressed(PadButton::L)) {
+                actions.push_back(
+                    PadAction::named(PadAction::Type::Semantic, "pad_crew_cycle", "click"));
+                if (!screen.nextCrewFocus.empty()) {
+                    jumpFocus(screen.nextCrewFocus);
+                }
+                lHeld_ = 0;
+                lAllFired_ = false;
+            } else if (input.held(PadButton::L) && !select && !lAllFired_ && lHeld_ >= 0) {
+                lHeld_ += seconds;
+                if (lHeld_ >= 0.28) {
+                    hotkey("crew_all");
+                    lAllFired_ = true;
+                }
+            } else if (!input.held(PadButton::L)) {
+                lHeld_ = -1;
+                lAllFired_ = false;
             }
-        } else if (!input.held(PadButton::L)) {
-            lHeld_ = -1;
-            lAllFired_ = false;
-        }
-        if (chord(PadButton::R)) {
-            hotkey("activate_cloak");
-        } else if (pressed(PadButton::R)) {
-            hotkey("ship_info");
-        }
-        if (chord(PadButton::West)) {
-            hotkey("activate_battery");
-        } else if (pressed(PadButton::West)) {
-            hotkey("jump");
-        }
-        if (chord(PadButton::North)) {
-            hotkey("savePositions");
-        } else if (pressed(PadButton::North)) {
-            hotkey("pause");
+            if (chord(PadButton::R)) {
+                hotkey("activate_cloak");
+            } else if (pressed(PadButton::R)) {
+                hotkey("ship_info");
+            }
+            if (chord(PadButton::West)) {
+                hotkey("activate_battery");
+            } else if (pressed(PadButton::West)) {
+                hotkey("jump");
+            }
+            if (chord(PadButton::North)) {
+                hotkey("savePositions");
+            } else if (pressed(PadButton::North)) {
+                hotkey("pause");
+            }
         }
         if (pressed(PadButton::LeftStick)) {
             hotkey("autofire");
@@ -741,7 +1055,7 @@ std::vector<PadAction> Controller::update(const PadInput& input,
                                 input.held(PadButton::Confirm))) {
         chorded_ = true;
     }
-    help_ = select && !chorded_ && selectHeld_ >= helpDelay;
+    help_ = helpLocked_ || (select && !chorded_ && selectHeld_ >= helpDelay);
     // Any button counts as pad use for prompts.
     for (std::size_t b = 0; b < padButtonCount; ++b) {
         if (input.buttons[b] && !previous_.buttons[b]) {
@@ -795,6 +1109,16 @@ void Controller::buildPrompts(const NavScreen& screen) {
     if (screen.flight) {
         if (item && *item->secondaryLabel) {
             prompts_.push_back({PadButton::Cancel, item->secondaryLabel});
+        }
+        if (!classicMode_) {
+            if (activeZone_ == NavZone::PowerRail) {
+                prompts_.push_back({PadButton::Left, "Step", PadButton::Right});
+                prompts_.push_back({PadButton::R, "Exit rail"});
+            } else {
+                prompts_.push_back(
+                    {PadButton::West, screen.enemyPresent ? "Flip ship" : "Star map"});
+                prompts_.push_back({PadButton::R, "Power / Wheel"});
+            }
         }
         prompts_.push_back({PadButton::Select, "Help"});
         return;
@@ -914,12 +1238,113 @@ void Controller::draw(Renderer& renderer) const {
             corners(renderer, {r.x - 1, r.y - 1, r.w + 2, r.h + 2}, arm + 2, 4, {12, 26, 28, 150});
             corners(renderer, r, arm, 2, {170, 188, 184, 185});
         } else {
-            frame(renderer, r, 1, {235, 245, 229, Uint8(60 + 60 * pulse)});
+            SDL_Color accent = carrying_ ? yellow : ivory;
+            if (flight_ && !classicMode_ && !carrying_) {
+                if (activeZone_ == NavZone::EnemyShip) {
+                    accent = {255, 205, 84, 255};
+                } else if (activeZone_ == NavZone::PowerRail) {
+                    accent = {112, 236, 224, 255};
+                }
+            }
+            frame(renderer, r, 1, {accent.r, accent.g, accent.b, Uint8(60 + 60 * pulse)});
             corners(renderer, {r.x - 2, r.y - 2, r.w + 4, r.h + 4}, arm + 4, 7, shadow);
-            corners(renderer, r, arm, 3, carrying_ ? yellow : ivory);
+            corners(renderer, r, arm, 3, accent);
         }
     }
     auto& font = renderer.font("fonts/JustinFont12Bold.font");
+    // Hold-L command strip (cross-hand: left hand holds L, right hand taps face buttons).
+    if (flight_ && !classicMode_ && lStripVisible_ && !help_) {
+        const std::array<std::pair<PadButton, const char*>, 4> entries{
+            {{PadButton::North, "Upgrades"},
+             {PadButton::West, "Star map"},
+             {PadButton::Confirm, "Stations"},
+             {PadButton::Cancel, allCrewSelected_ ? "Deselect" : "All crew"}}};
+        float total = 14;
+        std::array<float, 4> widths{};
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            widths[i] = renderer.measure(font, entries[i].second);
+            total += glyphWidth(renderer, entries[i].first) + 5 + widths[i] + 18;
+        }
+        total -= 6;
+        const float h = 28;
+        const float bx = std::round(640 - total / 2);
+        const float by = 78;
+        renderer.fill({bx, by, total, h}, {10, 24, 28, 232});
+        frame(renderer, {bx, by, total, h}, 2, {112, 236, 224, 210});
+        float cx = bx + 10;
+        const float mid = by + h / 2;
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            drawGlyph(renderer, entries[i].first, cx, mid);
+            cx += glyphWidth(renderer, entries[i].first) + 5;
+            renderer.text(font, entries[i].second, cx, mid - float(font.height) / 2 - 1, 1, ivory);
+            cx += widths[i] + 18;
+        }
+    }
+    // Hold-R 8-way Ability Radial Wheel (cross-hand: right hand holds R, left hand aims stick/D-pad).
+    if (flight_ && !classicMode_ && radialOpen_ && !radialItems_.empty() && !help_) {
+        constexpr float pi = 3.14159265358979323846f;
+        const float cx = 640.f;
+        const float cy = 345.f;
+        const float outerR = 132.f;
+        const float innerR = 38.f;
+        const int n = int(radialItems_.size());
+        const float slice = (2.f * pi) / float(n);
+        disc(renderer, cx, cy, outerR + 4, {10, 22, 26, 225});
+        // Highlighted wedge.
+        if (radialIndex_ >= 0 && radialIndex_ < n) {
+            const float a0 = -pi * 0.5f + slice * (float(radialIndex_) - 0.5f);
+            const float a1 = a0 + slice;
+            const bool en = radialItems_[std::size_t(radialIndex_)].enabled;
+            const SDL_Color fillCol = en ? SDL_Color{255, 220, 96, 95}
+                                         : SDL_Color{140, 140, 140, 55};
+            std::vector<SDL_FPoint> wedge;
+            wedge.reserve(10);
+            wedge.push_back({cx, cy});
+            constexpr int steps = 8;
+            for (int s = 0; s <= steps; ++s) {
+                const float a = a0 + (a1 - a0) * (float(s) / float(steps));
+                wedge.push_back({cx + std::cos(a) * outerR, cy + std::sin(a) * outerR});
+            }
+            renderer.polygon(wedge, fillCol);
+        }
+        // Spoke dividers.
+        for (int i = 0; i < n; ++i) {
+            const float a = -pi * 0.5f + slice * (float(i) - 0.5f);
+            bar(renderer,
+                {cx + std::cos(a) * innerR, cy + std::sin(a) * innerR},
+                {cx + std::cos(a) * outerR, cy + std::sin(a) * outerR},
+                1.5f,
+                {120, 170, 165, 110});
+        }
+        disc(renderer, cx, cy, innerR, {16, 36, 40, 240});
+        const char* centerText =
+            (radialIndex_ >= 0 && radialIndex_ < n)
+                ? radialItems_[std::size_t(radialIndex_)].label.c_str()
+                : "ABILITIES";
+        renderer.text(font, centerText, cx, cy - float(font.height) / 2 - 1, 0.85f, yellow, true);
+        // Segment labels.
+        const float labelR = (innerR + outerR) * 0.54f;
+        for (int i = 0; i < n; ++i) {
+            const auto& entry = radialItems_[std::size_t(i)];
+            const float a = -pi * 0.5f + slice * float(i);
+            const float lx = cx + std::cos(a) * labelR;
+            const float ly = cy + std::sin(a) * labelR;
+            const bool sel = i == radialIndex_;
+            const SDL_Color col = !entry.enabled ? SDL_Color{130, 145, 142, 180}
+                                  : sel          ? yellow
+                                  : entry.active ? SDL_Color{120, 245, 185, 255}
+                                                 : ivory;
+            renderer.text(font, entry.label, lx, ly - float(font.height) / 2 - 1, 0.9f, col, true);
+        }
+        // Footer hint for R + D-pad drones & autofire.
+        const std::string foot = "D-pad: Drones 1-3 / Autofire   Release R to trigger";
+        const float fw = renderer.measure(font, foot, 0.9f) + 20;
+        const float fx = std::round(cx - fw / 2);
+        const float fy = cy + outerR + 12;
+        renderer.fill({fx, fy, fw, 22}, {10, 24, 28, 225});
+        frame(renderer, {fx, fy, fw, 22}, 1, {235, 245, 229, 95});
+        renderer.text(font, foot, cx, fy + 3, 0.9f, ivory, true);
+    }
     if (!prompts_.empty() && !help_ && promptPlace_ != NavScreen::Prompts::Hidden) {
         // Measure only when the prompts change.
         if (measured_ != prompts_) {

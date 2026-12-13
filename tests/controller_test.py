@@ -201,6 +201,16 @@ def charge_ftl(game):
     raise Failure("FTL drive never charged")
 
 
+def chord(game, mod, btn, settle=2):
+    game.hold([mod], frames=1)
+    game.hold([mod, btn], frames=2)
+    game.release([mod, btn], frames=settle)
+
+
+def open_upgrades(game):
+    chord(game, "l", "triangle", settle=2)
+
+
 def start_run(game):
     """From the hangar fixture: launch with Cross, choose the opening event."""
     game.wait(0.3)
@@ -398,8 +408,11 @@ def test_flight_hotkeys_and_rooms(game):
     check(game.screen().startswith("run:flight"), game.screen())
     focus = game.focus()
     check(focus.startswith("room:"), f"flight starts on {focus}")
+    check(game.controller()["zone"] == "player", game.controller())
     game.audit("flight")
-    # Power the weapons from the system bar, then arm weapon 1 on the D-pad.
+    # Enter 1D Power Rail with R tap, step to weapons, add power, then arm weapon 1 on D-pad.
+    game.tap("r", settle=2)
+    check(game.controller()["zone"] == "rail", f"R did not enter rail: {game.controller()}")
     game.go("system:3")
     power = sum(game.state()["weapon_power"])
     game.tap("cross", settle=2)
@@ -407,9 +420,12 @@ def test_flight_hotkeys_and_rooms(game):
     check(sum(game.state()["weapon_power"]) > power, "Cross on weapons did not add power")
     game.tap("up", settle=2)
     check(game.state()["combat"]["aiming_weapon"] == 0, "D-pad up did not arm weapon 1")
-    check(game.focus() == "system:3", "D-pad moved the focus in flight")
+    # Auto-target snap moves focus to enemy ship automatically when arming a weapon.
+    check(game.controller()["zone"] == "enemy" and game.focus().startswith("enemy:"),
+          f"arming did not auto-snap to enemy ship: {game.controller()}")
     game.tap("circle", settle=2)
     check(game.state()["combat"]["aiming_weapon"] == -1, "circle did not disarm")
+    check(game.controller()["zone"] == "player", "disarm did not return to player ship")
     # Target an enemy room with a weapon armed.
     game.tap("up", settle=2)
     game.go("enemy:0")
@@ -418,7 +434,7 @@ def test_flight_hotkeys_and_rooms(game):
     weapons = game.state()["combat"]
     check(weapons["aiming_weapon"] == -1, "targeting left the weapon armed")
     # Triangle pauses; tap L cycles individual crew and jumps focus to their room;
-    # hold L selects all crew.
+    # L + Circle toggles all crew / deselect.
     paused = game.state()["user_pause"]
     game.tap("triangle", settle=2)
     check(game.state()["user_pause"] != paused, "triangle did not toggle pause")
@@ -432,10 +448,8 @@ def test_flight_hotkeys_and_rooms(game):
     check(selected_idx == [1], f"second L tap selected {selected_idx}")
     check(game.focus() == f"room:{game.state()['crew'][1]['room']}",
           f"second L tap did not focus crew 1's room: {game.focus()}")
-    # Hold L for >= 0.28s selects all crew.
-    game.hold(["l"], frames=20)
-    game.release(["l"], frames=2)
-    check(all(c["selected"] for c in game.state()["crew"]), "holding L did not select all crew")
+    chord(game, "l", "circle", settle=2)
+    check(all(c["selected"] for c in game.state()["crew"]), "L + Circle did not select all crew")
     # Circle on a room moves the selected crew there.
     rooms = [i["id"] for i in game.navigation()["items"] if i["id"].startswith("room:")]
     occupied = {f"room:{c['room']}" for c in game.state()["crew"]}
@@ -454,12 +468,10 @@ def test_flight_hotkeys_and_rooms(game):
     targets = {c["target_room"] for c in game.state()["crew"]}
     check(int(other_empty.split(":")[1]) in targets,
           f"Cross on empty room did not move crew to {other_empty}")
-    # Select + Circle deselects all crew.
-    game.hold(["select"], frames=1)
-    game.hold(["select", "circle"], frames=2)
-    game.release(["select", "circle"], frames=2)
+    # L + Circle again deselects all crew when all are selected.
+    chord(game, "l", "circle", settle=2)
     check(not any(c["selected"] for c in game.state()["crew"]),
-          "Select + Circle did not deselect crew")
+          "second L + Circle did not deselect crew")
     # Cross on a room with crew selects them; Select + Cross adds another room's crew.
     room1 = game.state()["crew"][1]["room"]
     room2 = game.state()["crew"][2]["room"]
@@ -473,11 +485,6 @@ def test_flight_hotkeys_and_rooms(game):
     game.release(["select", "cross"], frames=2)
     selected = sorted(c["room"] for c in game.state()["crew"] if c["selected"])
     check(selected == sorted([room1, room2]), f"Select + Cross picked {selected}")
-    # Selecting a crew member from the sidebar jumps focus to their room.
-    game.go("crew:0")
-    game.tap("cross", settle=2)
-    check(game.focus() == f"room:{game.state()['crew'][0]['room']}",
-          f"sidebar select did not jump focus to room: {game.focus()}")
 
 
 def test_free_cursor_and_return_to_focus(game):
@@ -534,8 +541,8 @@ def test_map_pause_and_help(game):
 def test_ship_panels_and_equipment_drag(game):
     start_run(game)
     game.wait(0.2)
-    game.tap("r", settle=2)
-    check(panel(game) == "upgrades", f"R opened {panel(game)!r}")
+    open_upgrades(game)
+    check(panel(game) == "upgrades", f"L+Triangle opened {panel(game)!r}")
     check(game.focus().startswith("upgrade:"), game.focus())
     game.audit("upgrades")
     game.tap("r", settle=2)
@@ -571,7 +578,7 @@ def test_ship_panels_and_equipment_drag(game):
 def test_upgrade_and_undo(game):
     start_run(game)
     game.cmd("dev", op="resources", set={"scrap": 500})
-    game.tap("r", settle=2)
+    open_upgrades(game)
     game.wait(0.2)
     focus = game.focus()
     check(focus.startswith("upgrade:"), focus)
@@ -657,7 +664,7 @@ def test_event_pages_and_hotkey_isolation(game):
 
 def test_panels_block_gameplay_hotkeys(game):
     start_run(game)
-    game.tap("r", settle=2)
+    open_upgrades(game)
     check(panel(game) == "upgrades", panel(game))
     paused = game.state()["user_pause"]
     focus = game.focus()
@@ -726,7 +733,7 @@ def test_store_confirmation_and_crew_dismiss(game):
     game.tap("circle", settle=2)
     check(panel(game) == "", "circle did not leave the store")
     crew = len(game.state()["crew"])
-    game.tap("r", settle=2)
+    open_upgrades(game)
     game.tap("r", settle=2)
     check(panel(game) == "crew", panel(game))
     game.wait(0.2)
@@ -767,9 +774,11 @@ def test_crew_multi_room_and_boarding(game):
     game.cmd("dev", op="reactor", level=12)
     game.cmd("dev", op="system", system=9, level=1)
     game.wait(0.2)
-    # Power the teleporter and place two crew inside the teleporter room.
+    # Power the teleporter via 1D Power Rail and place two crew inside the teleporter room.
+    game.tap("r", settle=2)
     game.go("system:9")
     game.tap("cross", settle=2)
+    game.tap("r", settle=2)
     tp_room = next(s["room"] for s in game.state()["systems"] if s["id"] == 9)
     # Pick a room on our ship that has room for two crew (teleporter is 2-tile on Kestrel).
     game.cmd("dev", op="crew", species="mantis", name="BoardA", room=tp_room)
@@ -795,8 +804,10 @@ def test_crew_multi_room_and_boarding(game):
     two_tile = next((i["id"] for i in enemy_rooms if i["rect"][2] >= 70 or i["rect"][3] >= 70),
                     enemy_rooms[0]["id"])
     other_enemy = next(i["id"] for i in enemy_rooms if i["id"] != two_tile)
+    game.tap("r", settle=2)
     game.go("teleport:send")
     game.tap("cross", settle=2)
+    check(game.controller()["zone"] == "enemy", f"teleport did not auto-snap: {game.controller()}")
     game.go(two_tile)
     game.tap("cross", settle=2)
     # Unpause briefly so teleport completes and boarders stand on the enemy ship.
@@ -876,7 +887,7 @@ def test_map_reachable_and_quick_menu_actions(game):
     game.tap("circle", settle=2)
     check(not game.state()["map_open"], "circle did not close map")
     # Upgrades: Triangle buys +1 Reactor directly from anywhere in the panel.
-    game.tap("r", settle=2)
+    open_upgrades(game)
     game.wait(0.2)
     check(panel(game) == "upgrades", panel(game))
     check("+1 Reactor" in game.controller()["prompts"], game.controller()["prompts"])
@@ -918,6 +929,77 @@ def test_map_reachable_and_quick_menu_actions(game):
           "weapon still equipped after quick-sell")
 
 
+def test_flight_zones_rail_and_radial(game):
+    start_run(game)
+    charge_ftl(game)
+    game.wait(0.2)
+    # L + Square opens Star Map cleanly; L + Triangle opens Ship Upgrades cleanly.
+    chord(game, "l", "square", settle=2)
+    check(game.state()["map_open"], "L + Square did not open Star Map")
+    game.tap("circle", settle=2)
+    check(not game.state()["map_open"], "Circle did not close Star Map")
+    chord(game, "l", "triangle", settle=2)
+    check(panel(game) == "upgrades", f"L + Triangle did not open Upgrades: {panel(game)!r}")
+    game.tap("circle", settle=2)
+    check(panel(game) == "", "Circle did not close Upgrades")
+    game.cmd("dev", op="enemy", ship="REBEL_SKINNY")
+    game.wait(0.2)
+    # PlayerShip zone stays strictly inside player rooms even when pushing left/up/down/right.
+    check(game.controller()["zone"] == "player", game.controller())
+    for direction in ["left", "left", "left", "up", "up", "down", "down", "right", "right", "right"]:
+        game.stick(direction)
+        check(game.focus().startswith("room:"),
+              f"left stick leaked out of PlayerShip to {game.focus()}")
+    # Square flips between PlayerShip and EnemyShip in combat.
+    game.tap("square", settle=2)
+    check(game.controller()["zone"] == "enemy" and game.focus().startswith("enemy:"),
+          f"Square did not flip to EnemyShip: {game.controller()}")
+    for direction in ["left", "left", "up", "down", "right"]:
+        game.stick(direction)
+        check(game.focus().startswith("enemy:"),
+              f"left stick leaked out of EnemyShip to {game.focus()}")
+    game.tap("square", settle=2)
+    check(game.controller()["zone"] == "player" and game.focus().startswith("room:"),
+          f"second Square did not flip back to PlayerShip: {game.controller()}")
+    # R tap enters 1D Power Rail; Left/Right steps 1D; Up exits cleanly back to PlayerShip.
+    game.tap("r", settle=2)
+    check(game.controller()["zone"] == "rail", game.controller())
+    rail_first = game.focus()
+    game.stick("right")
+    check(game.focus() != rail_first, "Right did not step along Power Rail")
+    game.stick("left")
+    check(game.focus() == rail_first, "Left did not step back along Power Rail")
+    game.stick("up")
+    check(game.controller()["zone"] == "player", "Up did not exit Power Rail")
+    # Hold L shows the L command strip.
+    game.hold(["l"], frames=12)
+    check(game.controller()["l_strip"], "holding L did not show L command strip")
+    game.release(["l"], frames=2)
+    # R + D-pad Left toggles Autofire cleanly without Select.
+    af_before = game.state()["combat"]["autofire"]
+    chord(game, "r", "left", settle=2)
+    check(game.state()["combat"]["autofire"] != af_before, "R + Left did not toggle autofire")
+    # Hold R opens Ability Radial Wheel; pushing stick toward Autofire and releasing R toggles it.
+    game.hold(["r"], frames=12)
+    ctl = game.controller()
+    check(ctl["radial_open"] and ctl["radial"], f"holding R did not open radial: {ctl}")
+    af_idx = ctl["radial"].index("radial:autofire")
+    import math
+    ang = -math.pi * 0.5 + (2.0 * math.pi / len(ctl["radial"])) * af_idx
+    game.pad(frames=3, buttons={"r": True}, left_stick=[math.cos(ang), math.sin(ang)])
+    check(game.controller()["radial_index"] == af_idx,
+          f"radial did not highlight autofire ({af_idx}): {game.controller()['radial_index']}")
+    af_mid = game.state()["combat"]["autofire"]
+    game.pad(frames=2, buttons={"r": False}, left_stick=[0, 0])
+    check(game.state()["combat"]["autofire"] != af_mid,
+          "releasing R on Autofire radial wedge did not toggle autofire")
+    # Quick Select tap toggles help card persistently; Circle closes it.
+    game.tap("select", settle=2)
+    check(game.controller()["help"], "Select tap did not toggle help open")
+    game.tap("circle", settle=2)
+    check(not game.controller()["help"], "Circle did not dismiss toggled help")
+
+
 def test_options_inside_a_run(game):
     start_run(game)
     game.tap("start", settle=2)
@@ -954,6 +1036,7 @@ FIXTURES = {
     "crew_multi_room_and_boarding": "hangar",
     "map_jump": "hangar",
     "map_reachable_and_quick_menu_actions": "hangar",
+    "flight_zones_rail_and_radial": "hangar",
 }
 
 

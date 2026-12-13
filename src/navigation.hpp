@@ -10,6 +10,24 @@
 // original-game counterpart: the original is mouse and keyboard only.
 namespace ftl {
 
+enum class NavZone : std::uint8_t {
+    Any,
+    PlayerShip,
+    EnemyShip,
+    PowerRail,
+    Hud,
+};
+
+struct RadialEntry {
+    std::string id;
+    std::string label;
+    // Either hotkey (via Menu::padHotkey) or semantic (via Menu::semantic).
+    std::string hotkey;
+    std::string semantic;
+    bool enabled = true;
+    bool active = false;
+};
+
 struct NavItem {
     enum Flag : std::uint16_t {
         // Cross does nothing here (a slider whose click would jump the value,
@@ -31,6 +49,7 @@ struct NavItem {
     std::string id;
     Rect rect{};
     std::uint16_t flags = 0;
+    NavZone zone = NavZone::Any;
     // Semantic targets for left and right on sliders and steppers. These
     // and the labels are literals: no allocation per frame.
     const char* left = "";
@@ -96,6 +115,15 @@ struct NavScreen {
     std::string northLabel;
     // Flight HUD: focus target (room or enemy room) for the next crew cycle.
     std::string nextCrewFocus;
+    // Flight HUD: ordered 1D Power Rail item IDs (left-to-right).
+    std::vector<std::string> powerRailIds;
+    // Flight HUD: installed abilities shown in the Hold-R radial wheel.
+    std::vector<RadialEntry> radial;
+    // Flight HUD state flags for focus zones and auto-target snap.
+    bool armed = false;
+    bool selfOnlyAim = false;
+    bool enemyPresent = false;
+    bool allCrewSelected = false;
     // The combat HUD: D-pad fires weapon shortcuts, face buttons and
     // shoulders are gameplay hotkeys, the left stick moves between rooms.
     bool flight = false;

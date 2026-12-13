@@ -3252,6 +3252,31 @@ void Run::semantic(const std::string& target, const std::string& action) {
         }
         return;
     }
+    if (target == "pad_crew_toggle_all" && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        std::vector<std::size_t> selectable;
+        for (const auto idx : crewRoster()) {
+            const auto& c = crew_[idx];
+            if (c.health > 0 && !c.dead && !c.dying && !c.controlled) {
+                selectable.push_back(idx);
+            }
+        }
+        const bool allSelected = !selectable.empty() &&
+                                 std::ranges::all_of(selectable, [&](std::size_t idx) {
+                                     return crew_[idx].selected;
+                                 });
+        for (auto& c : crew_) {
+            c.selected = false;
+        }
+        if (!allSelected) {
+            for (const auto idx : selectable) {
+                crew_[idx].selected = true;
+            }
+        }
+        return;
+    }
     if (target == "pad_crew_cycle" && action == "click") {
         if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
             return;

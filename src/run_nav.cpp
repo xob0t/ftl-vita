@@ -20,7 +20,9 @@ void Run::tutorialNavigation(NavScreen& screen) const {
         return;
     }
     if (tutorial_.canContinue(tutorialObservation())) {
-        add(screen, "tutorial:continue", tutorialContinueRect()).label = "Continue";
+        auto& cont = add(screen, "tutorial:continue", tutorialContinueRect());
+        cont.label = "Continue";
+        cont.zone = NavZone::PlayerShip;
         screen.initial = "tutorial:continue";
     }
     // Each lesson starts on its continue button when it has one.
@@ -34,6 +36,9 @@ void Run::flightNavigation(NavScreen& screen) const {
     screen.startOpensPause = true;
     screen.back = {NavBack::Kind::RightClick, {}};
     const bool armed = aiming_ >= 0 || !abilityAim_.empty();
+    screen.armed = armed;
+    screen.selfOnlyAim = false;
+    screen.enemyPresent = enemy_.present;
     const bool playerCrewSelected = std::ranges::any_of(crew_, [](const auto& member) {
         return member.selected && !member.intruder && member.health > 0 && !member.dead &&
                !member.dying && !member.controlled;
@@ -80,6 +85,7 @@ void Run::flightNavigation(NavScreen& screen) const {
             selectedAll.push_back(idx);
         }
     }
+    screen.allCrewSelected = !selectable.empty() && selectedAll.size() == selectable.size();
     const auto roomCrewLabel = [&](const std::vector<std::size_t>& inRoom,
                                    bool anySelectedOnShip,
                                    std::uint16_t& flags) -> const char* {
@@ -107,6 +113,7 @@ void Run::flightNavigation(NavScreen& screen) const {
                         float(r.w),
                         float(r.h)};
         auto& room = add(screen, "room:" + std::to_string(r.id), rect, NavItem::RightClick);
+        room.zone = NavZone::PlayerShip;
         if (!armed) {
             std::vector<std::size_t> inRoom;
             for (const auto idx : selectable) {
@@ -127,6 +134,7 @@ void Run::flightNavigation(NavScreen& screen) const {
                              "enemy:" + std::to_string(r.id),
                              {enemyOriginX() + r.x, enemyOriginY() + r.y, float(r.w), float(r.h)},
                              NavItem::RightClick);
+            room.zone = NavZone::EnemyShip;
             if (!armed) {
                 std::vector<std::size_t> inRoom;
                 for (const auto idx : selectable) {
@@ -145,12 +153,19 @@ void Run::flightNavigation(NavScreen& screen) const {
     }
     for (std::size_t i = 0; i < living.size(); ++i) {
         auto& item = add(screen, "crew:" + std::to_string(i), {10, 155.f + float(i) * 30, 86, 27});
+        item.zone = NavZone::Hud;
         item.label = "Select";
         item.focusAfterConfirm = crewRoomId(crew_[living[i]]);
     }
     const float stationY = 154.f + float(living.size()) * 30;
-    add(screen, "stations:save", {11, stationY - 4, 40, 40}).label = "Save stations";
-    add(screen, "stations:return", {52, stationY - 4, 40, 40}).label = "Return to stations";
+    {
+        auto& save = add(screen, "stations:save", {11, stationY - 4, 40, 40});
+        save.zone = NavZone::Hud;
+        save.label = "Save stations";
+        auto& ret = add(screen, "stations:return", {52, stationY - 4, 40, 40});
+        ret.zone = NavZone::Hud;
+        ret.label = "Return to stations";
+    }
     for (int id : {0, 1, 5, 13, 2, 9, 10, 11, 14, 15, 3, 4}) {
         if (const auto* source = system(id)) {
             const auto position = systemHudPosition(id);
@@ -161,13 +176,16 @@ void Run::flightNavigation(NavScreen& screen) const {
                                16,
                                8.f * source->definition.power + 55},
                               NavItem::RightClick);
+            value.zone = NavZone::PowerRail;
             value.label = "Power up";
             value.secondaryLabel = "Power down";
         }
     }
     for (int id : {10, 12, 14, 15}) {
         if (system(id)) {
-            add(screen, "ability:" + std::to_string(id), abilityButtonRect(id)).label = "Activate";
+            auto& ab = add(screen, "ability:" + std::to_string(id), abilityButtonRect(id));
+            ab.zone = NavZone::PowerRail;
+            ab.label = "Activate";
         }
     }
     for (const auto& [id, first, second] :
@@ -176,8 +194,10 @@ void Run::flightNavigation(NavScreen& screen) const {
         if (system(id)) {
             const auto position = systemHudPosition(id);
             const SDL_FPoint button{position.x + 35, position.y - 36};
-            add(screen, first, {button.x + 10, button.y + 10, 20, 20});
-            add(screen, second, {button.x + 10, button.y + 33, 20, 20});
+            auto& a = add(screen, first, {button.x + 10, button.y + 10, 20, 20});
+            a.zone = NavZone::PowerRail;
+            auto& b = add(screen, second, {button.x + 10, button.y + 33, 20, 20});
+            b.zone = NavZone::PowerRail;
         }
     }
     if (system(3)) {
@@ -187,12 +207,15 @@ void Run::flightNavigation(NavScreen& screen) const {
                               "weapon:" + std::to_string(i),
                               {float(sx + 16 + 97 * i), 623, 95, 39},
                               NavItem::RightClick);
+            value.zone = NavZone::PowerRail;
             value.label = aiming_ == logicalArmamentIndex("weapon", i) && aiming_ >= 0 ? "Disarm"
                                                                                        : "Arm";
             value.secondaryLabel = "Power down";
         }
         if (!tutorialOwned_) {
-            add(screen, "autofire", autofireRect()).label = "Autofire";
+            auto& af = add(screen, "autofire", autofireRect());
+            af.zone = NavZone::PowerRail;
+            af.label = "Autofire";
         }
     }
     if (system(4)) {
@@ -201,20 +224,95 @@ void Run::flightNavigation(NavScreen& screen) const {
                               "drone:" + std::to_string(slot),
                               {systemHudPosition(4).x + 48.f + 97.f * slot, 623, 95, 39},
                               NavItem::RightClick);
+            value.zone = NavZone::PowerRail;
             value.label = "Toggle";
             value.secondaryLabel = "Power down";
         }
     }
     if (canOpenMap()) {
-        add(screen, "hud:jump", {524, 22, 99, 50}).label = "Star map";
+        auto& j = add(screen, "hud:jump", {524, 22, 99, 50});
+        j.zone = NavZone::Hud;
+        j.label = "Star map";
     }
     if (shipButtonActive()) {
-        add(screen, "hud:ship", {625, 22, 74, 55}).label = "Ship";
+        auto& s = add(screen, "hud:ship", {625, 22, 74, 55});
+        s.zone = NavZone::Hud;
+        s.label = "Ship";
     }
     if (hudStoreAvailable()) {
-        add(screen, "hud:store", hudStoreRect()).label = "Store";
+        auto& st = add(screen, "hud:store", hudStoreRect());
+        st.zone = NavZone::Hud;
+        st.label = "Store";
     }
-    add(screen, "hud:options", hudOptionsRect()).label = "Menu";
+    {
+        auto& opt = add(screen, "hud:options", hudOptionsRect());
+        opt.zone = NavZone::Hud;
+        opt.label = "Menu";
+    }
+    // Build left-to-right 1D Power Rail order from all PowerRail items.
+    std::vector<std::size_t> railIdx;
+    for (std::size_t i = 0; i < screen.items.size(); ++i) {
+        if (screen.items[i].zone == NavZone::PowerRail) {
+            railIdx.push_back(i);
+        }
+    }
+    std::ranges::sort(railIdx, [&](std::size_t a, std::size_t b) {
+        const auto ca = screen.items[a].centre();
+        const auto cb = screen.items[b].centre();
+        if (std::abs(ca.x - cb.x) > 6.f) {
+            return ca.x < cb.x;
+        }
+        return ca.y < cb.y;
+    });
+    for (const auto i : railIdx) {
+        screen.powerRailIds.push_back(screen.items[i].id);
+    }
+    // Dynamic Hold-R Ability Radial Wheel: only installed & relevant actions.
+    if (hudStoreAvailable()) {
+        screen.radial.push_back({"radial:store", "Store", "store", "", true, false});
+    }
+    if (system(10)) {
+        screen.radial.push_back({"radial:cloak", "Cloak", "activate_cloak", "", true, false});
+    }
+    if (system(12)) {
+        screen.radial.push_back({"radial:battery", "Battery", "activate_battery", "", true, false});
+    }
+    if (system(15)) {
+        screen.radial.push_back(
+            {"radial:hack", "Hacking", "start_hacking", "", enemy_.present, abilityAim_ == "hack"});
+    }
+    if (system(14)) {
+        screen.radial.push_back(
+            {"radial:mind", "Mind Ctrl", "mindControl", "", enemy_.present, abilityAim_ == "mind"});
+    }
+    if (system(9)) {
+        screen.radial.push_back({"radial:tele_send",
+                                 "Teleport",
+                                 "send_tele",
+                                 "",
+                                 enemy_.present,
+                                 abilityAim_ == "teleport_send"});
+        screen.radial.push_back({"radial:tele_ret",
+                                 "Recall",
+                                 "ret_tele",
+                                 "",
+                                 enemy_.present,
+                                 abilityAim_ == "teleport_return"});
+    }
+    if (system(8)) {
+        screen.radial.push_back({"radial:doors_open", "Open Doors", "open", "", true, false});
+        screen.radial.push_back({"radial:doors_close", "Close Doors", "close", "", true, false});
+    }
+    if (system(3) && !tutorialOwned_) {
+        screen.radial.push_back({"radial:autofire", "Autofire", "autofire", "", true, autofire_});
+    }
+    if (screen.radial.size() < 8) {
+        screen.radial.push_back(
+            {"radial:save_stations", "Save Stn", "savePositions", "", true, false});
+    }
+    if (screen.radial.size() > 8) {
+        screen.radial.resize(8);
+    }
     // Start on a room the crew stands in.
     for (const auto index : living) {
         const auto& member = crew_[index];

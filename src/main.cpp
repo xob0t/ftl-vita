@@ -250,12 +250,38 @@ Json controllerJson(const ftl::Controller& controller, const ftl::NavScreen& scr
         }
     }
     const auto cursor = controller.cursor();
+    const char* zoneName = "any";
+    switch (controller.activeZone()) {
+    case ftl::NavZone::PlayerShip:
+        zoneName = "player";
+        break;
+    case ftl::NavZone::EnemyShip:
+        zoneName = "enemy";
+        break;
+    case ftl::NavZone::PowerRail:
+        zoneName = "rail";
+        break;
+    case ftl::NavZone::Hud:
+        zoneName = "hud";
+        break;
+    default:
+        break;
+    }
+    Json radial = Json::array();
+    for (const auto& r : screen.radial) {
+        radial.push_back(r.id);
+    }
     return {{"screen", controller.screenKey()},
             {"focus", controller.focus()},
             {"focus_rect", rect},
             {"focus_visible", controller.focusVisible()},
             {"carrying", controller.carrying()},
             {"help", controller.helpVisible()},
+            {"zone", zoneName},
+            {"l_strip", controller.lStripVisible()},
+            {"radial_open", controller.radialOpen()},
+            {"radial_index", controller.radialIndex()},
+            {"radial", radial},
             {"cursor", {cursor.x, cursor.y}},
             {"prompts", prompts}};
 }
@@ -623,6 +649,7 @@ int automation(ftl::Renderer& renderer,
                 std::vector<std::array<int, 4>> next(items.size());
                 constexpr std::array<std::pair<int, int>, 4> directions{
                     {{0, -1}, {1, 0}, {0, 1}, {-1, 0}}};
+                const bool zonedFlight = screen.flight && !controller.classicMode();
                 for (std::size_t i = 0; i < items.size(); ++i) {
                     const auto& r = items[i].rect;
                     if (r.w <= 0 || r.h <= 0 || r.x + r.w < 0 || r.y + r.h < 0 || r.x > 1280 ||
@@ -635,11 +662,48 @@ int automation(ftl::Renderer& renderer,
                         }
                     }
                     Json edge = Json::object();
-                    for (std::size_t d = 0; d < directions.size(); ++d) {
-                        next[i][d] = ftl::Controller::neighbour(
-                            items, int(i), directions[d].first, directions[d].second);
-                        edge[std::array{"up", "right", "down", "left"}[d]] =
-                            next[i][d] >= 0 ? Json(items[std::size_t(next[i][d])].id) : Json();
+                    if (zonedFlight && items[i].zone == ftl::NavZone::PowerRail) {
+                        next[i] = {-1, -1, -1, -1};
+                        const auto it = std::ranges::find(screen.powerRailIds, items[i].id);
+                        if (it != screen.powerRailIds.end()) {
+                            const int pos = int(it - screen.powerRailIds.begin());
+                            const auto findId = [&](const std::string& id) {
+                                for (std::size_t k = 0; k < items.size(); ++k) {
+                                    if (items[k].id == id) {
+                                        return int(k);
+                                    }
+                                }
+                                return -1;
+                            };
+                            if (pos > 0) {
+                                next[i][3] = findId(screen.powerRailIds[std::size_t(pos - 1)]);
+                            }
+                            if (pos + 1 < int(screen.powerRailIds.size())) {
+                                next[i][1] = findId(screen.powerRailIds[std::size_t(pos + 1)]);
+                            }
+                        }
+                        for (std::size_t d = 0; d < directions.size(); ++d) {
+                            edge[std::array{"up", "right", "down", "left"}[d]] =
+                                next[i][d] >= 0 ? Json(items[std::size_t(next[i][d])].id) : Json();
+                        }
+                    } else {
+                        std::vector<bool> allowed;
+                        if (zonedFlight) {
+                            allowed.resize(items.size());
+                            for (std::size_t k = 0; k < items.size(); ++k) {
+                                allowed[k] = items[k].zone == items[i].zone;
+                            }
+                        }
+                        for (std::size_t d = 0; d < directions.size(); ++d) {
+                            next[i][d] = ftl::Controller::neighbour(
+                                items,
+                                int(i),
+                                directions[d].first,
+                                directions[d].second,
+                                zonedFlight ? &allowed : nullptr);
+                            edge[std::array{"up", "right", "down", "left"}[d]] =
+                                next[i][d] >= 0 ? Json(items[std::size_t(next[i][d])].id) : Json();
+                        }
                     }
                     edges[items[i].id] = edge;
                 }
@@ -651,9 +715,33 @@ int automation(ftl::Renderer& renderer,
                 }
                 std::vector<bool> seen(items.size());
                 std::vector<int> queue;
+                const auto seed = [&](int idx) {
+                    if (idx >= 0 && !seen[std::size_t(idx)]) {
+                        seen[std::size_t(idx)] = true;
+                        queue.push_back(idx);
+                    }
+                };
                 if (!items.empty()) {
-                    queue.push_back(start);
-                    seen[std::size_t(start)] = true;
+                    seed(start);
+                    if (zonedFlight) {
+                        // Each flight focus zone has a direct entry point (Square flips ships,
+                        // R toggles Power Rail; Hud items use direct console shortcuts).
+                        for (const auto z : {ftl::NavZone::PlayerShip,
+                                             ftl::NavZone::EnemyShip,
+                                             ftl::NavZone::PowerRail}) {
+                            for (std::size_t i = 0; i < items.size(); ++i) {
+                                if (items[i].zone == z) {
+                                    seed(int(i));
+                                    break;
+                                }
+                            }
+                        }
+                        for (std::size_t i = 0; i < items.size(); ++i) {
+                            if (items[i].zone == ftl::NavZone::Hud) {
+                                seen[i] = true;
+                            }
+                        }
+                    }
                 }
                 for (std::size_t head = 0; head < queue.size(); ++head) {
                     for (const int j : next[std::size_t(queue[head])]) {
