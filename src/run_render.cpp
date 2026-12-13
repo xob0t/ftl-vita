@@ -2466,22 +2466,23 @@ void Run::render() {
             if (userPause_ && !event_) {
                 auto& bfont = renderer_.font("fonts/JustinFont12Bold.font");
                 auto& sfont = renderer_.font("fonts/JustinFont8.font");
-                const SDL_Color gold{248, 212, 76, 255};
-                const SDL_Color well{14, 20, 24, 246};
-                const float bw = 216.f;
+                const SDL_Color gold{252, 220, 82, 255};
+                const float bw = 204.f;
                 const float bx = 640.f - bw * 0.5f;
-                const float by = 516.f;
-                renderer_.neoPlate({bx, by, bw, 44.f},
-                                   {gold.r, gold.g, gold.b, Uint8(195 + 60 * pulse)}, well, 6.f,
-                                   2.f, 2.f);
-                renderer_.text(bfont, "PAUSED", 640.f, by + 6.f, 1.f, gold, true);
-                renderer_.text(sfont, "Triangle to resume", 640.f, by + 26.f, 1.f,
-                               {218, 226, 214, 235}, true);
+                const float by = 524.f;
+                renderer_.ftlChrome({bx, by, bw, 42.f},
+                                    {gold.r, gold.g, gold.b, Uint8(195 + 60 * pulse)},
+                                    {gold.r, gold.g, gold.b, Uint8(150 + 80 * pulse)}, 7.f,
+                                    {64, 74, 80, 218}, {30, 38, 44, 234});
+                renderer_.text(bfont, "PAUSED", 640.f, by + 5.f, 1.f, gold, true);
+                renderer_.text(sfont, "Triangle to resume", 640.f, by + 24.f, 1.f,
+                               {226, 236, 232, 235}, true);
                 if (!autoPauseBanner_.empty()) {
                     const float aw = std::round(renderer_.measure(bfont, autoPauseBanner_) + 28.f);
                     const float ax = std::round(640.f - aw * 0.5f);
                     const float ay = by - 28.f;
-                    renderer_.neoPlate({ax, ay, aw, 24.f}, gold, well, 5.f, 1.5f, 1.5f);
+                    renderer_.ftlChrome({ax, ay, aw, 24.f}, gold, gold, 6.f, {64, 74, 80, 224},
+                                        {30, 38, 44, 238});
                     renderer_.text(bfont, autoPauseBanner_, 640.f, ay + 4.f, 1.f, gold, true);
                 }
             }

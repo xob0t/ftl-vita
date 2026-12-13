@@ -362,11 +362,13 @@ void Run::flightNavigation(NavScreen& screen) const {
         item.label = "Select";
         item.focusAfterConfirm = crewRoomId(crew_[living[i]]);
     }
-    {
-        auto& save = add(screen, "stations:save", stationButtonRect(true, living.size()));
+    if (const Rect r = stationButtonRect(true, living.size()); r.w > 0.f && r.h > 0.f) {
+        auto& save = add(screen, "stations:save", r);
         save.zone = NavZone::Hud;
         save.label = "Save stations";
-        auto& ret = add(screen, "stations:return", stationButtonRect(false, living.size()));
+    }
+    if (const Rect r = stationButtonRect(false, living.size()); r.w > 0.f && r.h > 0.f) {
+        auto& ret = add(screen, "stations:return", r);
         ret.zone = NavZone::Hud;
         ret.label = "Return to stations";
     }
@@ -416,12 +418,16 @@ void Run::flightNavigation(NavScreen& screen) const {
         b.label = "Recall";
     }
     if (system(8)) {
-        auto& openBtn = add(screen, "doors:open", doorMasterRect(false));
-        openBtn.zone = NavZone::PowerRail;
-        openBtn.label = "Open doors";
-        auto& closeBtn = add(screen, "doors:close", doorMasterRect(true));
-        closeBtn.zone = NavZone::PowerRail;
-        closeBtn.label = "Close doors";
+        if (const Rect r = doorMasterRect(false); r.w > 0.f && r.h > 0.f) {
+            auto& openBtn = add(screen, "doors:open", r);
+            openBtn.zone = NavZone::PowerRail;
+            openBtn.label = "Open doors";
+        }
+        if (const Rect r = doorMasterRect(true); r.w > 0.f && r.h > 0.f) {
+            auto& closeBtn = add(screen, "doors:close", r);
+            closeBtn.zone = NavZone::PowerRail;
+            closeBtn.label = "Close doors";
+        }
     }
     if (system(3)) {
         for (int i = 0; i < ship_.weaponSlots; ++i) {
@@ -465,9 +471,11 @@ void Run::flightNavigation(NavScreen& screen) const {
             }
         }
         if (!tutorialOwned_) {
-            auto& af = add(screen, "autofire", autofireRect());
-            af.zone = NavZone::PowerRail;
-            af.label = "Autofire";
+            if (const Rect r = autofireRect(); r.w > 0.f && r.h > 0.f) {
+                auto& af = add(screen, "autofire", r);
+                af.zone = NavZone::PowerRail;
+                af.label = "Autofire";
+            }
         }
     }
     if (system(4)) {
@@ -482,22 +490,28 @@ void Run::flightNavigation(NavScreen& screen) const {
         }
     }
     if (canOpenMap()) {
-        auto& j = add(screen, "hud:jump", hudJumpRect());
-        j.zone = NavZone::Hud;
-        j.label = "Star map";
+        if (const Rect r = hudJumpRect(); r.w > 0.f && r.h > 0.f) {
+            auto& j = add(screen, "hud:jump", r);
+            j.zone = NavZone::Hud;
+            j.label = "Star map";
+        }
     }
     if (shipButtonActive()) {
-        auto& s = add(screen, "hud:ship", hudShipRect());
-        s.zone = NavZone::Hud;
-        s.label = "Ship";
+        if (const Rect r = hudShipRect(); r.w > 0.f && r.h > 0.f) {
+            auto& s = add(screen, "hud:ship", r);
+            s.zone = NavZone::Hud;
+            s.label = "Ship";
+        }
     }
     if (hudStoreAvailable()) {
-        auto& st = add(screen, "hud:store", hudStoreRect());
-        st.zone = NavZone::Hud;
-        st.label = "Store";
+        if (const Rect r = hudStoreRect(); r.w > 0.f && r.h > 0.f) {
+            auto& st = add(screen, "hud:store", r);
+            st.zone = NavZone::Hud;
+            st.label = "Store";
+        }
     }
-    {
-        auto& opt = add(screen, "hud:options", hudOptionsRect());
+    if (const Rect r = hudOptionsRect(); r.w > 0.f && r.h > 0.f) {
+        auto& opt = add(screen, "hud:options", r);
         opt.zone = NavZone::Hud;
         opt.label = "Menu";
     }

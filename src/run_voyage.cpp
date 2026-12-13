@@ -471,7 +471,7 @@ bool Run::hudStoreAvailable() const {
 
 Rect Run::hudStoreRect() const {
     if (neoUi()) {
-        return {684.f, 8.f, 76.f, 36.f};
+        return {574.f, 8.f, 84.f, 34.f};
     }
     const auto label = texts_.get("button_store", locale_);
     const float width = std::max(
@@ -480,8 +480,9 @@ Rect Run::hudStoreRect() const {
 }
 
 Rect Run::hudOptionsRect() const {
+    // Replaced by physical Start button in Vita controller-first HUD.
     if (neoUi()) {
-        return {hudStoreAvailable() ? 764.f : 684.f, 8.f, 60.f, 36.f};
+        return {};
     }
     return {hudStoreAvailable() ? 714.f + hudStoreRect().w - 12.f + 15.f : 702.f, 22, 55, 55};
 }
