@@ -449,6 +449,10 @@ bool Renderer::buildVitaFreeTypeFont(Font& f, int physPixels) {
                 Glyph{0, 0, logicalW, logicalH, logicalAsc, logicalPre, logicalPost});
         }
     }
+    // Store the rasterized physical pixel size under sentinel codepoint 0 so
+    // scaled draws (e.g. Hangar/Upgrades ship name at 3x, headers at 2x) can
+    // lazily cache an exact 1:1 FreeType atlas at the target OLED pixel size.
+    f.nativeGlyphs.emplace(0, Font::NativeGlyph{0, 0, 0, physPixels, 0, 0, 0.f});
     f.nativeAtlas = texture(rgba.data(), atlasW, atlasH, false);
     f.vitaMode = Font::VitaFontMode::FreeType;
     return true;

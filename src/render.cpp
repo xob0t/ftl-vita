@@ -1892,24 +1892,47 @@ void Renderer::text(Font& f,
                     float scale,
                     SDL_Color color,
                     bool centered) {
+#ifdef __vita__
+    const float origX = x;
+#endif
     if (centered) {
         auto [left, right] = bounds(f, text, scale);
         x -= (left + right) / 2;
     }
 #ifdef __vita__
     if (f.nativeAtlas && f.vitaMode == Font::VitaFontMode::FreeType) {
-        auto t = f.nativeAtlas->value;
-        const bool oneToOne = (scale == 1.0f && scale_ == 1.0f);
-        check(SDL_SetTextureScaleMode(
-            t, oneToOne ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR));
-        check(SDL_SetTextureColorMod(
-            t, Uint8(color.r * tint_), Uint8(color.g * tint_), Uint8(color.b * tint_)));
-        check(SDL_SetTextureAlphaMod(t, color.a));
-        if (oneToOne) {
+        const auto drawOneToOne = [&](const Font& targetFont, float baseLineScale) {
+            auto t = targetFont.nativeAtlas->value;
+            check(SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST));
+            check(SDL_SetTextureColorMod(
+                t, Uint8(color.r * tint_), Uint8(color.g * tint_), Uint8(color.b * tint_)));
+            check(SDL_SetTextureAlphaMod(t, color.a));
             float px = std::round(x * 0.75f);
-            const float pBase = std::round((y + float(f.baseline)) * 0.75f);
+            if (centered && baseLineScale != 1.0f) {
+                float pCursor = 0;
+                float pLeft = 0;
+                float pRight = 0;
+                bool any = false;
+                for (auto cp : codepoints(text)) {
+                    if (auto nit = targetFont.nativeGlyphs.find(cp);
+                        nit != targetFont.nativeGlyphs.end()) {
+                        const auto& ng = nit->second;
+                        if (ng.w > 0 && ng.h > 0) {
+                            const float l = pCursor + float(ng.left);
+                            const float r = l + float(ng.w);
+                            pLeft = any ? std::min(pLeft, l) : l;
+                            pRight = any ? std::max(pRight, r) : r;
+                            any = true;
+                        }
+                        pCursor += ng.advance;
+                    }
+                }
+                px = std::round(origX * 0.75f - (pLeft + pRight) / 2.f);
+            }
+            const float pBase = std::round((y + float(f.baseline) * baseLineScale) * 0.75f);
             for (auto cp : codepoints(text)) {
-                if (auto nit = f.nativeGlyphs.find(cp); nit != f.nativeGlyphs.end()) {
+                if (auto nit = targetFont.nativeGlyphs.find(cp);
+                    nit != targetFont.nativeGlyphs.end()) {
                     const auto& ng = nit->second;
                     if (ng.w > 0 && ng.h > 0) {
                         SDL_FRect src{float(ng.x), float(ng.y), float(ng.w), float(ng.h)};
@@ -1922,8 +1945,35 @@ void Renderer::text(Font& f,
                     px += ng.advance;
                 }
             }
+        };
+        if (scale == 1.0f && scale_ == 1.0f) {
+            drawOneToOne(f, 1.0f);
             return;
         }
+        if (scale_ == 1.0f && scale > 0.f) {
+            if (auto meta = f.nativeGlyphs.find(0);
+                meta != f.nativeGlyphs.end() && meta->second.h > 0) {
+                const int targetPx =
+                    std::clamp(int(std::round(float(meta->second.h) * scale)), 8, 64);
+                const std::string key = "@vita:ft:" + std::to_string(targetPx);
+                auto it = fonts_.find(key);
+                if (it == fonts_.end()) {
+                    Font scaled{nullptr, f.height, f.baseline, f.glyphs};
+                    if (buildVitaFreeTypeFont(scaled, targetPx)) {
+                        it = fonts_.emplace(key, std::move(scaled)).first;
+                    }
+                }
+                if (it != fonts_.end() && it->second.nativeAtlas) {
+                    drawOneToOne(it->second, scale);
+                    return;
+                }
+            }
+        }
+        auto t = f.nativeAtlas->value;
+        check(SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR));
+        check(SDL_SetTextureColorMod(
+            t, Uint8(color.r * tint_), Uint8(color.g * tint_), Uint8(color.b * tint_)));
+        check(SDL_SetTextureAlphaMod(t, color.a));
         float lx = x;
         for (auto cp : codepoints(text)) {
             if (auto nit = f.nativeGlyphs.find(cp); nit != f.nativeGlyphs.end()) {
