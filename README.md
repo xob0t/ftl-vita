@@ -32,7 +32,7 @@ The title ID is `FTLV00001`. Settings, saves, the profile and `FTLRecomp.log` li
 
 All menus use native screen-aware gamepad focus with corner brackets and contextual PlayStation button prompts. Use the D-pad or left stick to navigate menus and adjust sliders, Cross to select, Circle to go back, L/R to switch tabs or pages, and Square to undo an upgrade level.
 
-During flight, the left stick moves between rooms, crew and HUD controls, while the D-pad arms weapons 1–4, Triangle pauses, Square opens the star map, L selects all crew, R opens upgrades and Start opens the pause menu. Hold Select for a contextual controls card or combine it with other buttons for chords (drones, autofire, cloak, battery and crew stations). The right stick acts as a free cursor for fine aiming (such as beams and individual doors), and the front touchscreen works at any time.
+During flight, the left stick moves between rooms, crew and HUD controls, while the D-pad arms weapons 1–4, Triangle pauses, Square opens the star map, tap L cycles individual crew (jumping focus straight to their room), hold L selects all crew, R opens upgrades and Start opens the pause menu. Cross selects or cycles crew in a room (including boarders on enemy ships) or moves already-selected crew into an empty room; Circle also moves crew or disarms, and Select + Circle deselects crew. Hold Select for a contextual controls card or combine it with other buttons for chords (drones, autofire, cloak, battery and crew stations). The right stick acts as a free cursor for fine aiming (such as beams and individual doors), and the front touchscreen works at any time.
 
 See the [full Vita controls](vita/README.md#controls) for the complete mapping.
 

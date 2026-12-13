@@ -53,25 +53,26 @@ Use the right stick for a free precision cursor (beam aiming, individual doors) 
 | --- | --- |
 | Left stick | Move focus across rooms, enemy rooms, crew, systems, weapons, drones and HUD buttons |
 | Right stick | Free cursor for fine aim (beams, doors) |
-| Cross | Select crew in a room / target / power up (hold to drag) |
+| Cross | Select/cycle crew in a room (including boarders), move selected crew into an empty room, target, or power up (selecting from the crew sidebar jumps focus to their room) |
 | Circle | Move crew to focused room / power down / disarm |
 | D-pad up, right, down, left | Weapons 1–4 |
 | Triangle / Square | Tactical pause / star map |
-| L / R | Select all crew / ship upgrades |
+| L (tap / hold) | Cycle individual crew (focuses their room) / select all crew |
+| R | Ship upgrades |
 | Start | Pause menu |
 | Select (hold) | Show the controls card |
 | Select + L / R | Autofire / cloak |
 | Select + D-pad up, right, down | Drones 1–3 |
 | Select + D-pad left | Return crew to saved stations |
 | Select + Square / Triangle | Backup battery / save crew stations |
-| Select + Cross | Shift-click (add to selection) |
+| Select + Cross / Circle | Shift-select (add/toggle selection) / deselect crew |
 | Select + Start | Toggle frame time and memory overlay |
 
 Desktop builds include a deterministic controller navigation suite (`tests/controller_test.py`) that exercises these flows over `--automation-json` without requiring hardware or a Vita SDK.
 
 ## Rendering and memory
 
-SDL's GXM renderer draws at 1280×720 and scales the final target linearly to 960×540 with two black rows above and below.
+SDL's GXM renderer draws directly into a native 960×540 target (logical 1280×720 at exact 0.75× scale) and blits 1:1 nearest to 960×544 with two black rows above and below, avoiding full-frame bilinear blur. Bitmap fonts are pre-filtered per glyph with a 0.75× Lanczos-3 pass and mild alpha contrast boost, then snapped to integer 960×540 pixels at 1:1 scale so small UI labels and controller prompts stay sharp without dropping thin strokes.
 At startup the game requests 444 MHz CPU, 222 MHz GPU and 166 MHz GPU crossbar clocks through VitaSDK. It leaves higher settings alone. These clocks increase battery use.
 The game prefetches common combat effects and indicators. Enemy hulls, backgrounds and menus load on demand.
 The first playback of an effect can be delayed while a worker decodes it. Subsequent plays use cached PCM.
