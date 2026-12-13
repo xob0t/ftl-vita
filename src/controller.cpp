@@ -39,11 +39,20 @@ float distanceTo(const Rect& r, float x, float y) {
 }
 
 void disc(Renderer& renderer, float cx, float cy, float radius, SDL_Color color) {
-    std::vector<SDL_FPoint> points;
-    points.reserve(20);
-    for (int i = 0; i < 20; ++i) {
-        const float angle = float(i) * 2 * std::numbers::pi_v<float> / 20;
-        points.push_back({cx + radius * std::cos(angle), cy + radius * std::sin(angle)});
+    // A unit circle computed once; drawing runs on the main thread only.
+    constexpr int sides = 16;
+    static const auto unit = [] {
+        std::array<SDL_FPoint, sides> result{};
+        for (int i = 0; i < sides; ++i) {
+            const float angle = float(i) * 2 * std::numbers::pi_v<float> / sides;
+            result[std::size_t(i)] = {std::cos(angle), std::sin(angle)};
+        }
+        return result;
+    }();
+    static std::vector<SDL_FPoint> points(sides);
+    for (int i = 0; i < sides; ++i) {
+        points[std::size_t(i)] = {cx + radius * unit[std::size_t(i)].x,
+                                  cy + radius * unit[std::size_t(i)].y};
     }
     renderer.polygon(points, color);
 }
@@ -812,16 +821,22 @@ void Controller::draw(Renderer& renderer) const {
     }
     auto& font = renderer.font("fonts/JustinFont12Bold.font");
     if (!prompts_.empty() && !help_ && promptPlace_ != NavScreen::Prompts::Hidden) {
-        float width = 8;
-        std::vector<float> textWidths;
-        for (const auto& p : prompts_) {
-            const float t = renderer.measure(font, p.text);
-            textWidths.push_back(t);
-            width += glyphWidth(renderer, p.button) +
-                     (p.pair != PadButton::Count ? glyphWidth(renderer, p.pair) + 2 : 0) + 5 + t +
-                     14;
+        // Measure only when the prompts change.
+        if (measured_ != prompts_) {
+            measured_ = prompts_;
+            textWidths_.clear();
+            promptWidth_ = 8;
+            for (const auto& p : prompts_) {
+                const float t = renderer.measure(font, p.text);
+                textWidths_.push_back(t);
+                promptWidth_ += glyphWidth(renderer, p.button) +
+                                (p.pair != PadButton::Count ? glyphWidth(renderer, p.pair) + 2 : 0) +
+                                5 + t + 14;
+            }
+            promptWidth_ -= 6;
         }
-        width -= 6;
+        const float width = promptWidth_;
+        const auto& textWidths = textWidths_;
         const float height = 22;
         float x = 1276 - width;
         float y = 720 - height - 2;

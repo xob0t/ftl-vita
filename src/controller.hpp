@@ -159,6 +159,8 @@ public:
         std::string text;
         // Draw as a pair (L/R, left/right).
         PadButton pair = PadButton::Count;
+
+        bool operator==(const Prompt&) const = default;
     };
 
     const std::vector<Prompt>& prompts() const {
@@ -210,6 +212,9 @@ private:
     SDL_FPoint lastMove_{-1, -1};
     // Drawing state captured from the last update.
     std::vector<Prompt> prompts_;
+    mutable std::vector<Prompt> measured_;
+    mutable std::vector<float> textWidths_;
+    mutable float promptWidth_ = 0;
     NavScreen::Prompts promptPlace_ = NavScreen::Prompts::BottomRight;
     bool flight_ = false;
     bool hasFocusItem_ = false;
