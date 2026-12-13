@@ -30,9 +30,11 @@ The first build fetches the same pinned dependencies as the desktop build, inclu
 
 ## Controls
 
-Menus and panels use screen-aware gamepad focus with ivory corner brackets and contextual PlayStation button prompts.
+All menus and flight screens use native screen-aware gamepad focus with color-coded corner brackets (Ivory on your ship, Gold on the enemy ship, Cyan on the 1D power rail), contextual PlayStation button prompts, and a visual **PS Vita Controls Diagram** (tap **Select** to toggle, or hold **Select** to peek).
 Confirmations always start on the safe option (Cancel/No), focus is remembered when backing out of menus, and gameplay hotkeys only trigger on the flight HUD.
-Use the right stick for a free precision cursor (beam aiming, individual doors) or tap and drag on the front touchscreen at any time; touch hides the focus brackets until the next D-pad or stick input.
+Use the right stick for beam aiming or a free precision cursor, or tap, drag, and two-finger tap (right-click) on the front touchscreen at any time; touch hides focus brackets until the next D-pad or stick input.
+
+All Vita-specific controls and ergonomics can be customized in **Options → VITA CONTROLS** (Control Style: Console Native / Classic, Confirm Button: Cross / Circle, Front Touch: Hybrid / Pad Only, Rear Touch: Off / Autofire+Cloak / Cursor Boost, Button Prompts: Full / Compact / Off, plus **Smart Auto-Pause**: Off / Combat Start / Tactical).
 
 ### Menus and panels
 
@@ -41,38 +43,41 @@ Use the right stick for a free precision cursor (beam aiming, individual doors) 
 | D-pad / left stick | Move focus between items; left/right adjusts sliders or changes column |
 | Cross | Select (in Equipment and Store Sell: pick up and drop) |
 | Circle | Back one layer / cancel / put carried item back |
-| L / R | Switch tabs or pages (hangar ship/layout/look, ship panels, store buy/sell, controls pages) |
-| Square | Undo a pending upgrade level |
+| L / R | Switch tabs or pages; in Star Map cycles only reachable beacons |
+| Square | Undo a pending upgrade level; quick-sell in Store Sell; 1-tap equip/swap in Equipment |
+| Triangle | Buy +1 Reactor bar in Upgrades |
 | Start | Resume from the pause menu |
 | Right stick | Free cursor |
-| Select (hold) | Show the controls card |
+| Select (tap / hold) | Toggle / peek the visual PS Vita Controls Diagram |
 
-### Flight HUD
+### Flight HUD (Console Native)
 
 | Button | Action |
 | --- | --- |
-| Left stick | Move focus across rooms, enemy rooms, crew, systems, weapons, drones and HUD buttons |
-| Right stick | Free cursor for fine aim (beams, doors) |
-| Cross | Select/cycle crew in a room (including boarders), move selected crew into an empty room, target, or power up (selecting from the crew sidebar jumps focus to their room) |
-| Circle | Move crew to focused room / power down / disarm |
-| D-pad up, right, down, left | Weapons 1–4 |
-| Triangle / Square | Tactical pause / star map |
-| L (tap / hold) | Cycle individual crew (focuses their room) / select all crew |
-| R | Ship upgrades |
+| Left stick | Move focus within the active ship zone (locked inside your ship or enemy ship so rooms never spill into HUD buttons) |
+| Square (tap / hold) | Flip focus between Your Ship ↔ Enemy Ship in combat (opens Star Map out of combat) / hold on a player room to enter **Room Door Mode** |
+| Right stick | Aim beam sweep angle (360° with live room-intersection & damage preview) or free precision cursor |
+| Cross | Select/cycle crew in a room (including boarders), move selected crew into an empty room, fire/target (1-tap beam fire), or power up |
+| Circle | Move crew to focused room / power down / disarm / cancel mode |
+| D-pad up, right, down, left | Arm weapons 1–4 (auto-snaps focus to Enemy Ship) |
+| Triangle | Tactical pause / unpause (also Smart Vent Room inside Door Mode) |
+| L (tap) | Cycle individual crew and jump focus straight to their room |
+| L (hold) + Triangle / Square / Cross / Circle | Quick command strip: Upgrades / Star Map / Return to Stations / Select All Crew (or Deselect) |
+| R (tap) | Enter/exit the **1D Power Rail** (Cyan brackets; Left/Right steps across systems, Cross/Circle adds/removes power) |
+| R (hold) + Left Stick | **8-Way Ability Radial Wheel** (Cloak, Hack, Mind Control, Teleport, Battery, Vent Room, Room Doors, Open/Close Doors, Autofire, Save Stations, Lockdown) |
+| R (hold) + D-pad | Toggle Drones 1–3 (Up/Right/Down) and Autofire (Left) |
+| Room Door Mode (hold Square on player room) | Left stick/D-pad toggles the bordering door in that direction, Cross toggles all bordering doors, Triangle triggers **Smart Vent Room** (opens shortest path to nearest airlock; press again to seal) |
 | Start | Pause menu |
-| Select (hold) | Show the controls card |
-| Select + L / R | Autofire / cloak |
-| Select + D-pad up, right, down | Drones 1–3 |
-| Select + D-pad left | Return crew to saved stations |
-| Select + Square / Triangle | Backup battery / save crew stations |
-| Select + Cross / Circle | Shift-select (add/toggle selection) / deselect crew |
+| Select (tap / hold) | Toggle / peek the visual PS Vita Controls Diagram |
+| Select + Cross / Circle | Shift-select (multi-select crew room) / deselect all crew |
 | Select + Start | Toggle frame time and memory overlay |
 
-Desktop builds include a deterministic controller navigation suite (`tests/controller_test.py`) that exercises these flows over `--automation-json` without requiring hardware or a Vita SDK.
+Desktop builds include a deterministic controller navigation suite (`tests/controller_test.py`, 28 tests) that exercises these flows over `--automation-json` without requiring hardware or a Vita SDK.
 
 ## Rendering and memory
 
-SDL's GXM renderer draws directly into a native 960×540 target (logical 1280×720 at exact 0.75× scale) and blits 1:1 nearest to 960×544 with two black rows above and below, avoiding full-frame bilinear blur. Bitmap fonts are pre-filtered per glyph with a 0.75× Lanczos-3 pass and mild alpha contrast boost, then snapped to integer 960×540 pixels at 1:1 scale so small UI labels and controller prompts stay sharp without dropping thin strokes.
+SDL's GXM renderer draws directly into a native 960×540 target (logical 1280×720 at exact 0.75× scale) and blits 1:1 nearest to 960×544 with two black rows above and below, avoiding full-frame bilinear blur.
+Proportional UI, body, crew, weapon, option, tooltip, and controller-overlay fonts (`JustinFont*`, `c&c*`) are rendered natively at exact 1:1 Vita OLED pixels via FreeType using `fonts/zh-Hans/black.ttf` from `ftl.dat`, while retro pixel-art headlines and numerals (`HL1`, `HL2`, `num_font`) use a `2×` integer-upscaled sharp-bilinear atlas so non-integer scales stay crisp without jagged nearest-neighbor doubling.
 At startup the game requests 444 MHz CPU, 222 MHz GPU and 166 MHz GPU crossbar clocks through VitaSDK. It leaves higher settings alone. These clocks increase battery use.
 The game prefetches common combat effects and indicators. Enemy hulls, backgrounds and menus load on demand.
 The first playback of an effect can be delayed while a worker decodes it. Subsequent plays use cached PCM.
@@ -139,7 +144,7 @@ Build `d7214d6` ran all three phases on the same physical Vita at 444/222/166 MH
 
 Phase 2 averaged 3.76 ms of simulation, 7.05 ms of drawing and 5.58 ms of presentation per frame, including the display wait. The 25.27 ms frame occurred in the first measured second. Phase 3 ended with one hull point left. Its timed window did not include the destruction sequence seen in the baseline. These figures characterize active combat in the seeded encounters, and exclude the rest of the campaign.
 
-After the controller redesign (`fd701d8`), re-running phase 2 on the same Vita with the focus brackets and prompt strip active averaged **59.94 FPS** across 3,480 frames (`3.78 ms` update, `7.35 ms` draw, `5.18 ms` present, `20.10 ms` worst frame, `0` frames over 25 ms, `83.1 MiB` heap, `27.3 MiB` textures).
+After the console-native UX upgrades and native FreeType OLED font overhaul (`1680cfe`), re-running phase 2 on the same Vita with the focus brackets, prompt strip, and new text active averaged **59.94 FPS** across 3,481 frames (`3.77 ms` update, `7.32 ms` draw, `5.13 ms` present, `22.25 ms` worst frame, `0` frames over 25 ms, `92.3 MiB` heap, `29.7 MiB` textures, `0` audio failures).
 
 ### Remaining tests
 

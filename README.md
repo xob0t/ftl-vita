@@ -30,15 +30,15 @@ The title ID is `FTLV00001`. Settings, saves, the profile and `FTLRecomp.log` li
 
 ## Controls
 
-All menus use native screen-aware gamepad focus with corner brackets and contextual PlayStation button prompts. Use the D-pad or left stick to navigate menus and adjust sliders, Cross to select, Circle to go back, L/R to switch tabs or pages, and Square to undo an upgrade level.
+All menus and flight screens use console-native gamepad focus with color-coded corner brackets (Ivory on your ship, Gold on the enemy ship, Cyan on the 1D power rail), contextual PlayStation prompts, and a visual **PS Vita Controls Diagram** (tap **Select**). Menus support D-pad/left-stick navigation, Cross/Circle confirm/back (swappable in Options), L/R tab switching and reachable-beacon cycling on the Star Map, Square quick-sell/quick-equip/undo, and Triangle `+1 Reactor` in Upgrades.
 
-During flight, the left stick moves between rooms, crew and HUD controls, while the D-pad arms weapons 1–4, Triangle pauses, Square opens the star map, tap L cycles individual crew (jumping focus straight to their room), hold L selects all crew, R opens upgrades and Start opens the pause menu. Cross selects or cycles crew in a room (including boarders on enemy ships) or moves already-selected crew into an empty room; Circle also moves crew or disarms, and Select + Circle deselects crew. Hold Select for a contextual controls card or combine it with other buttons for chords (drones, autofire, cloak, battery and crew stations). The right stick acts as a free cursor for fine aiming (such as beams and individual doors), and the front touchscreen works at any time.
+During combat, the left stick stays locked inside the active ship zone while **Square** flips between your ship and the enemy ship (or opens the Star Map out of combat), **D-pad** arms weapons 1–4 and auto-snaps to the enemy ship, **Right stick** aims beam sweeps with live room/damage previews (1-tap Cross to fire) or acts as a free cursor, **tap L** cycles crew and focuses their room, **hold L** opens the quick command strip (Upgrades, Star Map, Stations, All Crew), **tap R** toggles the 1D Power Rail, **hold R** opens the 8-way Ability Radial Wheel (plus `R + D-pad` for Drones 1–3 and Autofire), and **hold Square** on a player room opens **Room Door Mode** with directional door toggling and 1-button **Smart Vent Room**. Smart Auto-Pause, front touch (including 2-finger right-click), and opt-in rear touch are configurable in **Options → VITA CONTROLS**.
 
 See the [full Vita controls](vita/README.md#controls) for the complete mapping.
 
 ## Performance
 
-On a physical Vita at 444 MHz CPU and 222 MHz GPU, each of the three Hard Flagship encounters averaged **59.93–59.94 FPS** with audio on. Across 10,440 frames after loading and catch-up, one frame took longer than 25 ms. Each test started directly in a seeded battle. A full campaign can use more memory as additional artwork and music load.
+On a physical Vita at 444 MHz CPU and 222 MHz GPU, each of the three Hard Flagship encounters averaged **59.93–59.94 FPS** with audio on; with the console-native UX overlay and native FreeType OLED text renderer enabled (`1680cfe`), Flagship Phase 2 averaged **59.94 FPS** across 3,481 frames (`22.25 ms` worst frame, `0` frames over 25 ms). Each test started directly in a seeded battle. A full campaign can use more memory as additional artwork and music load.
 
 Press **Select + Start** for the frame time and memory overlay. The [Vita notes](vita/README.md#sector-8-after-optimization) include cold-load times, memory usage and instructions for repeating the tests. The requested clocks increase battery use.
 
