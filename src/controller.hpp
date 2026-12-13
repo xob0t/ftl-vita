@@ -306,13 +306,21 @@ private:
     BeamAimInfo beamInfo_{};
     std::vector<Rect> beamEnemyRooms_;
     int beamRoomsHit_ = 0;
-    // Ship-wide spatial door mode (hold Square on player room or pick from Radial).
+    // Room-center radial stick door control (hold Square on player room or pick from Radial).
     bool doorMode_ = false;
+    bool doorHoldMode_ = false;
     double squareHeld_ = -1;
     bool squareHoldFired_ = false;
     std::vector<ShipDoorInfo> shipDoors_;
+    Rect doorRoomRect_{};
     int doorFocusId_ = -1;
     int doorModeRoom_ = -1;
+    int doorAimedId_ = -1;
+    int doorLastToggledId_ = -1;
+    int doorFlashId_ = -1;
+    float doorFlashTimer_ = 0.f;
+    float doorStickX_ = 0.f;
+    float doorStickY_ = 0.f;
     // Eased focus brackets, radial bloom, Neo-Tactical OLED inspector & salvo banner.
     Rect visualFocusRect_{};
     bool hasVisualFocus_ = false;

@@ -1026,29 +1026,32 @@ def test_dual_stick_beam_and_door_modes(game):
     game.tap("cross", settle=3)
     check(game.state()["combat"]["aiming_weapon"] == -1, "beam still armed after Cross fire")
     check(not game.controller()["beam_mode"], "beam_mode stayed active after firing")
-    # Flip back to PlayerShip, hold Square on a player room to enter Door Mode.
+    # Flip back to PlayerShip, hold Square on a player room to open Room-Center Door Radial.
     if game.controller()["zone"] != "player":
         game.tap("square", settle=2)
     check(game.controller()["zone"] == "player", game.controller())
-    game.hold(["square"], frames=22)
-    game.release(["square"], frames=2)
+    game.hold(["square"], frames=18)
     check(game.controller()["door_mode"], "holding Square did not enter door_mode")
     doors_before = list(game.state()["doors"])
-    # Toggle all bordering doors of the focused room with Cross.
-    game.tap("cross", settle=2)
+    # Cross while holding Square opens all bordering doors of the room cleanly.
+    game.pad(frames=2, buttons={"square": True, "cross": True})
+    game.pad(frames=2, buttons={"square": True, "cross": False})
     check(game.state()["doors"] != doors_before, "Cross in door_mode did not toggle room doors")
-    # Reset doors closed, then trigger Smart Vent via Triangle inside door_mode.
-    game.tap("cross", settle=2)
+    # Second Cross seals all bordering doors back closed, then Triangle smart-vents.
+    game.pad(frames=2, buttons={"square": True, "cross": True})
+    game.pad(frames=2, buttons={"square": True, "cross": False})
     doors_closed = list(game.state()["doors"])
-    game.tap("triangle", settle=2)
+    game.pad(frames=2, buttons={"square": True, "triangle": True})
+    game.pad(frames=2, buttons={"square": True, "triangle": False})
     doors_vented = list(game.state()["doors"])
     check(doors_vented != doors_closed, "Triangle smart vent did not open vent path")
     # Second Triangle seals the exact same vent path back closed.
-    game.tap("triangle", settle=2)
+    game.pad(frames=2, buttons={"square": True, "triangle": True})
+    game.pad(frames=2, buttons={"square": True, "triangle": False})
     check(game.state()["doors"] == doors_closed, "second smart vent did not seal path back")
-    # Circle exits door_mode cleanly.
-    game.tap("circle", settle=2)
-    check(not game.controller()["door_mode"], "Circle did not exit door_mode")
+    # Releasing held Square immediately exits Room-Center Door Radial (no mode-trapping).
+    game.release(["square"], frames=2)
+    check(not game.controller()["door_mode"], "releasing Square did not exit hold door_mode")
 
 
 def test_safety_regressions(game):
@@ -1156,32 +1159,45 @@ def test_options_inside_a_run(game):
 
 def test_ship_wide_door_navigation(game):
     start_run(game)
-    # Enter Door Mode via Hold Square on focused room.
-    game.hold(["square"], frames=22)
-    game.release(["square"], frames=2)
+    # 1. Hold Square on focused room -> flick Left Stick toward a wall to toggle THAT exact door!
+    game.hold(["square"], frames=18)
     ctl = game.controller()
-    check(ctl["door_mode"], "Hold Square did not enter ship-wide door mode")
-    d0 = ctl["door_focus_id"]
-    check(d0 >= 0, f"Invalid initial door_focus_id: {d0}")
+    check(ctl["door_mode"], "Hold Square did not open Room-Center Door Radial")
     doors_before = list(game.state()["doors"])
-    # Move left stick across the ship -> door_focus_id must move to another door without toggling.
-    moved = False
+    toggled_id = -1
     for lx, ly in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)]:
-        game.pad(frames=3, left_stick=(lx, ly))
-        game.pad(frames=2, left_stick=(0.0, 0.0))
-        if game.controller()["door_focus_id"] != d0:
-            moved = True
+        game.pad(frames=2, buttons={"square": True}, left_stick=(lx, ly))
+        doors_now = list(game.state()["doors"])
+        diff = [i for i in range(len(doors_before)) if doors_before[i] != doors_now[i]]
+        if diff:
+            check(len(diff) == 1, f"Stick flick toggled more than 1 door: {diff}")
+            toggled_id = diff[0]
+            # Holding stick steady must NOT chatter/re-toggle the same door.
+            game.pad(frames=3, buttons={"square": True}, left_stick=(lx, ly))
+            check(list(game.state()["doors"]) == doors_now, "Holding stick chattered door state")
+            # Returning stick to center and flicking same wall again toggles it cleanly back!
+            game.pad(frames=2, buttons={"square": True}, left_stick=(0.0, 0.0))
+            game.pad(frames=2, buttons={"square": True}, left_stick=(lx, ly))
+            check(list(game.state()["doors"]) == doors_before, "Second flick did not toggle door back")
+            game.pad(frames=2, buttons={"square": True}, left_stick=(0.0, 0.0))
             break
-    check(moved, f"Left stick did not move door focus across ship from door {d0}")
-    check(game.state()["doors"] == doors_before, "Moving door cursor unexpectedly toggled a door")
-    # Cross toggles ONLY the single focused door.
-    d1 = game.controller()["door_focus_id"]
-    game.tap("cross", settle=2)
-    doors_after = list(game.state()["doors"])
-    changed = [i for i in range(len(doors_before)) if doors_before[i] != doors_after[i]]
-    check(changed == [d1], f"Expected only door {d1} toggled, got {changed}")
+        game.pad(frames=2, buttons={"square": True}, left_stick=(0.0, 0.0))
+    check(toggled_id >= 0, "Stick flick from room center did not toggle any bordering door")
+    game.release(["square"], frames=2)
+    check(not game.controller()["door_mode"], "Releasing Square did not exit hold door radial")
+
+    # 2. Latched Room-Center Door Radial via Hold-R Ability Radial ("Doors") exits on Circle.
+    import math
+    game.hold(["r"], frames=12)
+    ctl = game.controller()
+    check(ctl["radial_open"] and "radial:room_doors" in ctl["radial"], f"Radial missing room_doors: {ctl}")
+    d_idx = ctl["radial"].index("radial:room_doors")
+    ang = -math.pi * 0.5 + (2.0 * math.pi / len(ctl["radial"])) * d_idx
+    game.pad(frames=3, buttons={"r": True}, left_stick=[math.cos(ang), math.sin(ang)])
+    game.pad(frames=2, buttons={"r": False}, left_stick=[0.0, 0.0])
+    check(game.controller()["door_mode"], "Radial Doors wedge did not open latched door mode")
     game.tap("circle", settle=2)
-    check(not game.controller()["door_mode"], "Circle did not exit door mode")
+    check(not game.controller()["door_mode"], "Circle did not exit latched door mode")
 
 
 def test_salvo_sync_evade_and_presets(game):

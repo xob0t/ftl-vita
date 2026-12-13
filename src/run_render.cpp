@@ -2465,25 +2465,24 @@ void Run::render() {
         if (neoUi()) {
             if (userPause_ && !event_) {
                 auto& bfont = renderer_.font("fonts/JustinFont12Bold.font");
-                auto& sfont = renderer_.font("fonts/JustinFont8.font");
                 const SDL_Color gold{252, 220, 82, 255};
-                const float bw = 204.f;
+                const float bw = 216.f;
                 const float bx = 640.f - bw * 0.5f;
-                const float by = 524.f;
-                renderer_.ftlChrome({bx, by, bw, 42.f},
+                const float by = 512.f;
+                renderer_.ftlChrome({bx, by, bw, 46.f},
                                     {gold.r, gold.g, gold.b, Uint8(195 + 60 * pulse)},
                                     {gold.r, gold.g, gold.b, Uint8(150 + 80 * pulse)}, 7.f,
-                                    {64, 74, 80, 218}, {30, 38, 44, 234});
-                renderer_.text(bfont, "PAUSED", 640.f, by + 5.f, 1.f, gold, true);
-                renderer_.text(sfont, "Triangle to resume", 640.f, by + 24.f, 1.f,
-                               {226, 236, 232, 235}, true);
+                                    {68, 78, 86, 226}, {30, 38, 44, 240});
+                renderer_.text(bfont, "PAUSED", 640.f, by + 5.f, 1.15f, gold, true);
+                renderer_.text(bfont, "Triangle to resume", 640.f, by + 26.f, 0.85f,
+                               {226, 236, 232, 240}, true);
                 if (!autoPauseBanner_.empty()) {
                     const float aw = std::round(renderer_.measure(bfont, autoPauseBanner_) + 28.f);
                     const float ax = std::round(640.f - aw * 0.5f);
-                    const float ay = by - 28.f;
-                    renderer_.ftlChrome({ax, ay, aw, 24.f}, gold, gold, 6.f, {64, 74, 80, 224},
-                                        {30, 38, 44, 238});
-                    renderer_.text(bfont, autoPauseBanner_, 640.f, ay + 4.f, 1.f, gold, true);
+                    const float ay = by - 30.f;
+                    renderer_.ftlChrome({ax, ay, aw, 26.f}, gold, gold, 6.f, {68, 78, 86, 230},
+                                        {30, 38, 44, 242});
+                    renderer_.text(bfont, autoPauseBanner_, 640.f, ay + 5.f, 1.f, gold, true);
                 }
             }
         } else {

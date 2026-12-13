@@ -226,6 +226,20 @@ void ShipPainter::draw(const ShipDefinition& s,
         if (!visible(room.id)) {
             continue;
         }
+#ifdef __vita__
+        const auto snapVita = [](float v) { return std::round(v * 0.75f) / 0.75f; };
+        constexpr float gridW = 4.f / 3.f; // exact 1 physical Vita pixel
+        for (int a = 35; a < room.w; a += 35) {
+            renderer_.fill({snapVita(x + room.x + a - 1), snapVita(y + room.y), gridW,
+                            float(room.h)},
+                           {174, 169, 163, 255});
+        }
+        for (int b = 35; b < room.h; b += 35) {
+            renderer_.fill({snapVita(x + room.x), snapVita(y + room.y + b - 1), float(room.w),
+                            gridW},
+                           {174, 169, 163, 255});
+        }
+#else
         for (int a = 35; a < room.w; a += 35) {
             renderer_.fill({x + room.x + a - 1, y + room.y, 1, float(room.h)},
                            {174, 169, 163, 255});
@@ -234,6 +248,7 @@ void ShipPainter::draw(const ShipDefinition& s,
             renderer_.fill({x + room.x, y + room.y + b - 1, float(room.w), 1},
                            {174, 169, 163, 255});
         }
+#endif
     }
     for (const auto& sys : s.systems) {
         if (sys.installed && sys.power > 0) {
@@ -401,6 +416,23 @@ void ShipPainter::draw(const ShipDefinition& s,
                            (vertical ? d.y : d.x) == start + offset;
                 });
                 auto line = [&](int a, int count) {
+#ifdef __vita__
+                    // Snap every ship wall to exact 2 physical Vita pixels (2.667 logical)
+                    // on physical pixel boundaries so walls never jitter between 1px and 2px.
+                    const auto snapVita = [](float v) { return std::round(v * 0.75f) / 0.75f; };
+                    constexpr float wallT = 8.f / 3.f;
+                    if (vertical) {
+                        const float wx = snapVita(x + boundary) - (side == 1 ? wallT : 0.f);
+                        const float wy0 = snapVita(y + start + offset + a);
+                        const float wy1 = snapVita(y + start + offset + a + count);
+                        wall({wx, wy0, wallT, std::max(wallT, wy1 - wy0)});
+                    } else {
+                        const float wy = snapVita(y + boundary) - (side == 3 ? wallT : 0.f);
+                        const float wx0 = snapVita(x + start + offset + a);
+                        const float wx1 = snapVita(x + start + offset + a + count);
+                        wall({wx0, wy, std::max(wallT, wx1 - wx0), wallT});
+                    }
+#else
                     if (vertical) {
                         wall({x + boundary - (side == 1 ? 2 : 0),
                              y + start + offset + a,
@@ -412,6 +444,7 @@ void ShipPainter::draw(const ShipDefinition& s,
                              float(count),
                              2});
                     }
+#endif
                 };
                 if (door) {
                     line(0, 8);

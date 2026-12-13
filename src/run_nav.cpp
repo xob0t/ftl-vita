@@ -299,21 +299,21 @@ void Run::flightNavigation(NavScreen& screen) const {
         if (!inRoom.empty()) {
             const auto& c = crew_[inRoom.front()];
             const int maxHp = crewMaximumHealth(c.appearance.species) + c.healthBoost;
-            info += "  |  " + c.appearance.name + " " + std::to_string(std::max(1, int(c.health))) +
+            info += " - " + c.appearance.name + " " + std::to_string(std::max(1, int(c.health))) +
                     "/" + std::to_string(maxHp);
             if (inRoom.size() > 1) {
                 info += " (+" + std::to_string(inRoom.size() - 1) + ")";
             }
         }
         if (auto oit = roomOxygen_.find(r.id); oit != roomOxygen_.end() && oit->second < 99.f) {
-            info += "  |  O2 " + std::to_string(std::max(0, int(std::round(oit->second)))) + "%";
+            info += " - O2 " + std::to_string(std::max(0, int(std::round(oit->second)))) + "%";
         }
         if (auto hit = playerHazards_.find(r.id); hit != playerHazards_.end()) {
             if (hit->second.fires > 0) {
-                info += "  |  FIRE!";
+                info += " - FIRE!";
             }
             if (hit->second.breaches > 0) {
-                info += "  |  BREACH!";
+                info += " - BREACH!";
             }
         }
         room.inspector = std::move(info);
@@ -350,7 +350,7 @@ void Run::flightNavigation(NavScreen& screen) const {
             if (!inRoom.empty()) {
                 const auto& c = crew_[inRoom.front()];
                 const int maxHp = crewMaximumHealth(c.appearance.species) + c.healthBoost;
-                info += "  |  " + c.appearance.name + " " +
+                info += " - " + c.appearance.name + " " +
                         std::to_string(std::max(1, int(c.health))) + "/" + std::to_string(maxHp);
             }
             room.inspector = std::move(info);
@@ -390,15 +390,15 @@ void Run::flightNavigation(NavScreen& screen) const {
                 info += " (O2 " + std::to_string(int(std::round(oxygen_))) + "%)";
             }
             if (manned(id)) {
-                info += "  |  Manned";
+                info += " - Manned";
             }
             if (source->health < source->definition.power) {
-                info += source->health == 0 ? "  |  DESTROYED" : "  |  DAMAGED";
+                info += source->health == 0 ? " - DESTROYED" : " - DAMAGED";
             }
             if (source->ion > 0) {
-                info += "  |  IONED";
+                info += " - IONED";
             }
-            info += "  |  Free Reactor: " + std::to_string(availablePower());
+            info += " - Free Reactor: " + std::to_string(availablePower());
             value.inspector = std::move(info);
         }
     }
@@ -449,22 +449,22 @@ void Run::flightNavigation(NavScreen& screen) const {
                 const auto& bp = catalog_.equipment(ship_.weapons[std::size_t(dense)]);
                 const std::string title =
                     bp.title.reference ? texts_.get(bp.title.value, locale_) : bp.title.value;
-                std::string info = title + "  |  " + std::to_string(bp.power) + " Pwr";
+                std::string info = title + " - " + std::to_string(bp.power) + " Pwr";
                 if (bp.type == "BEAM") {
-                    info += "  |  " + std::to_string(bp.damage) + " Dmg Beam";
+                    info += " - " + std::to_string(bp.damage) + " Dmg Beam";
                 } else {
-                    info += "  |  " + std::to_string(std::max(1, bp.shots)) + "x" +
+                    info += " - " + std::to_string(std::max(1, bp.shots)) + "x" +
                             std::to_string(bp.damage) + " Dmg";
                 }
                 if (bp.cooldown > 0) {
-                    info += "  |  " + std::to_string(int(std::round(bp.cooldown))) + "s";
+                    info += " - " + std::to_string(int(std::round(bp.cooldown))) + "s";
                 }
                 if (dense < int(combatWeapons_.size())) {
                     const auto& w = combatWeapons_[std::size_t(dense)];
                     if (w.salvoHold && w.chargeLevel > 0) {
-                        info += "  |  STAGED";
+                        info += " - STAGED";
                     } else if (powered && w.chargeLevel > 0) {
-                        info += "  |  READY";
+                        info += " - READY";
                     }
                 }
                 value.inspector = std::move(info);
@@ -637,7 +637,7 @@ void Run::flightNavigation(NavScreen& screen) const {
         addRadial("radial:vent_room", "Vent", "", "pad_vent_room", "img/icons/s_oxygen_green1.png",
                   "BFS", 1.f, true, false);
         addRadial("radial:room_doors", "Doors", "", "pad_door_mode", "img/icons/s_doors_green1.png",
-                  "MAP", 1.f, true, false);
+                  "ROOM", 1.f, true, false);
     }
     if (screen.hasMedbay && screen.radial.size() < 8) {
         addRadial("radial:medbay", "Medbay", "", "pad_crew_medbay", "img/icons/s_medbay_green1.png",

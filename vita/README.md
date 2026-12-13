@@ -55,7 +55,7 @@ All Vita-specific UI and ergonomics can be customized in **Options → VITA CONT
 | Button | Action |
 | --- | --- |
 | Left stick | Move focus within the active ship zone (locked inside your ship or enemy ship so rooms never spill into HUD buttons) |
-| Square (tap / hold) | Flip focus between Your Ship ↔ Enemy Ship in combat (opens Star Map out of combat) / hold on a player room to enter **Room Door Mode** |
+| Square (tap / hold) | Flip focus between Your Ship ↔ Enemy Ship in combat (opens Star Map out of combat) / hold on a player room to open **Room-Center Radial Doors** |
 | Right stick | Aim beam sweep angle (360° with live room-intersection & damage preview) or free precision cursor |
 | Cross | Select/cycle crew in a room (including boarders), move selected crew into an empty room, fire/target (1-tap beam fire), or power up |
 | Circle | Move crew to focused room / power down / disarm / cancel mode |
@@ -67,7 +67,7 @@ All Vita-specific UI and ergonomics can be customized in **Options → VITA CONT
 | R (tap) | Enter/exit the **1D Power Rail** (Cyan brackets; Left/Right steps across systems, Cross/Circle adds/removes power, Square swaps **Power Presets**, Triangle saves preset) |
 | R (hold) + Left Stick | **8-Way OLED Ability Radial Wheel** (live icons & status badges: Cloak, Hack, Mind Control, Teleport, Battery, Salvo Sync, Evade Shift, Smart Vent, Doors, Open/Seal All, Medbay, Autofire, Save Stations, Lockdown) |
 | R (hold) + D-pad | Toggle Drones 1–3 (Up/Right/Down) and Autofire (Left) |
-| Ship-Wide Spatial Door Mode (hold Square ≥ 0.30 s on player room or Radial "Doors") | Left stick/D-pad glides spatially door-to-door across the entire ship; Cross toggles ONLY the focused door; Square toggles all doors of that room; Triangle triggers **BFS Smart Vent** (opens shortest path to nearest airlock; press again to seal); Circle exits |
+| Room-Center Radial Doors (hold Square ≥ 0.22 s on player room, or Radial "Doors") | Flick the Left Stick (or D-pad) from the room's center toward any bordering wall to immediately toggle that exact door; Cross opens/seals all bordering doors of the room cleanly; Triangle triggers **BFS Smart Vent** (press again to seal); release Square (or press Circle in latched Radial mode) to exit |
 | Start | Pause menu (with live battery % and local clock telemetry on Vita) |
 | Select (tap / hold) | Toggle / peek the visual PS Vita Controls Diagram |
 | Select + Cross / Circle | Shift-select (multi-select crew room) / deselect all crew |
@@ -78,7 +78,7 @@ Desktop builds include a deterministic controller navigation suite (`tests/contr
 ## Rendering and memory
 
 SDL's GXM renderer draws directly into a native 960×540 target (logical 1280×720 at exact 0.75× scale) and blits 1:1 nearest to 960×544 with two black rows above and below, avoiding full-frame bilinear blur.
-The default **Neo-Tactical OLED UI** draws native chamfered OLED panels for Status, Crew Cards (with geometric status pips), Weapon Deck (with full titles, D-pad badges, and OLED charge bars), Event Dialogs, Store Loadout Comparison Dock, and the Star Map Pursuit Planner (`+1/+2/+3` Rebel Fleet arcs and cyan shortest path to EXIT). Fine UI icons and status glyphs opt into linear filtering (`Texture::vitaLinear`) so they don't break into jagged nearest-neighbor artifacts at 0.75× scale.
+The default **Vita Handheld UI** (original brushed silver-steel FTL chrome with real `ftl.dat` iconography and zero `JustinFont8` micro-text in flight) draws enlarged, 5-inch-readable Status, Crew Rail, Reactor, Systems, Weapon/Drone Cards, Subsystems, Event Dialogs, Store Loadout Comparison Dock, and the Star Map Pursuit Planner (`+1/+2/+3` Rebel Fleet arcs and cyan shortest path to EXIT). Fine UI icons, status glyphs, and hand-painted ship hulls (`img/ship/`, `img/ships_glow/`) opt into linear filtering (`Texture::vitaLinear`), and ship room walls/interior tile lines snap to exact physical Vita pixel widths (`2 px` / `1 px`) so geometry never shimmers or drops at `0.75×` scale.
 Proportional UI, body, crew, weapon, option, tooltip, and controller-overlay fonts (`JustinFont*`, `c&c*`) — including scaled 2×/3× titles like ship names in Hangar and Upgrades — are rendered natively at exact 1:1 Vita OLED pixels via FreeType using `fonts/zh-Hans/black.ttf` from `ftl.dat`, while retro pixel-art headlines and numerals (`HL1`, `HL2`, `num_font`) use a `2×` integer-upscaled sharp-bilinear atlas.
 Pressing the Vita sleep button or switching to LiveArea automatically triggers a suspend-safe tactical pause and atomic checkpoint save via `scePowerRegisterCallback` and `SDL_EVENT_WILL_ENTER_BACKGROUND`.
 At startup the game requests 444 MHz CPU, 222 MHz GPU and 166 MHz GPU crossbar clocks through VitaSDK. It leaves higher settings alone. These clocks increase battery use.

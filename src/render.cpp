@@ -574,7 +574,8 @@ std::unique_ptr<Texture> Renderer::upload(DecodedImage& image, const std::string
         "img/statusui/",  "img/icons/",    "img/ui_icons/", "img/buttons/",
         "img/systemui/",  "img/upgradeui/", "img/storeui/",  "img/map/",
         "img/mouse/",     "img/combatui/", "img/warnings/", "img/box_",
-        "img/bar_weapon", "img/people/skill_", "img/customizeui/"};
+        "img/bar_weapon", "img/people/skill_", "img/customizeui/",
+        "img/ship/",      "img/ships_glow/"};
     for (const auto prefix : linearPrefixes) {
         if (key.starts_with(prefix)) {
             loaded->vitaLinear = true;

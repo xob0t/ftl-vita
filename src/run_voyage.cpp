@@ -471,7 +471,7 @@ bool Run::hudStoreAvailable() const {
 
 Rect Run::hudStoreRect() const {
     if (neoUi()) {
-        return {574.f, 8.f, 84.f, 34.f};
+        return {672.f, 6.f, 98.f, 42.f};
     }
     const auto label = texts_.get("button_store", locale_);
     const float width = std::max(
