@@ -64,6 +64,17 @@ struct Font {
     int baseline;
     std::unordered_map<std::uint32_t, Glyph> glyphs;
     int lineHeight = 0;
+#ifdef __vita__
+    // Pre-filtered 0.75x native-pixel glyph atlas for 1:1 text on 960x544.
+    struct NativeGlyph {
+        int x = 0;
+        int y = 0;
+        int w = 0;
+        int h = 0;
+    };
+    std::unique_ptr<Texture> nativeAtlas;
+    std::unordered_map<std::uint32_t, NativeGlyph> nativeGlyphs;
+#endif
 };
 
 struct AchievementDrawing {
@@ -121,6 +132,9 @@ class Renderer {
     const MaskedStencil& maskedStencil(Texture& mask, Rect destination);
     std::unique_ptr<Texture>
     texture(const unsigned char* pixels, int w, int h, bool keepPixels = true);
+#ifdef __vita__
+    void buildVitaNativeFont(Font& font);
+#endif
     // Artwork decoded ahead of time, keyed by archiveKey until first requested.
     std::unique_ptr<ImagePrefetcher> prefetch_;
     std::unordered_map<std::string, std::unique_ptr<Texture>> prefetched_;
