@@ -45,6 +45,8 @@ struct PadInput {
     float rightY = 0;
     // ZR / right trigger held: a faster free cursor.
     bool boost = false;
+    // Vita opt-in Rear Touch Evade Shift trigger.
+    bool rearEvade = false;
 
     bool held(PadButton button) const {
         return buttons[std::size_t(button)];
@@ -208,6 +210,17 @@ public:
         return doorMode_;
     }
 
+    int doorFocusId() const {
+        return doorFocusId_;
+    }
+
+    bool suppressesTooltips() const {
+        if (radialOpen_ || lStripVisible_ || doorMode_ || beamMode_ || help_) {
+            return true;
+        }
+        return neoUi_ && flight_ && device_ == Device::Pad && focusVisible_;
+    }
+
     SDL_FPoint cursor() const {
         return {x_, y_};
     }
@@ -293,20 +306,27 @@ private:
     BeamAimInfo beamInfo_{};
     std::vector<Rect> beamEnemyRooms_;
     int beamRoomsHit_ = 0;
-    // Room-centric door quick-toggle mode (hold Square on player room or pick from Radial).
+    // Ship-wide spatial door mode (hold Square on player room or pick from Radial).
     bool doorMode_ = false;
     double squareHeld_ = -1;
     bool squareHoldFired_ = false;
-    struct BorderDoor {
-        int id = -1;
-        int dir = 0; // 0=Up, 1=Right, 2=Down, 3=Left
-        SDL_FPoint centre{};
-        bool open = false;
-        bool airlock = false;
-        bool locked = false;
-    };
-    std::vector<BorderDoor> borderDoors_;
+    std::vector<ShipDoorInfo> shipDoors_;
+    int doorFocusId_ = -1;
     int doorModeRoom_ = -1;
+    // Eased focus brackets, radial bloom, Neo-Tactical OLED inspector & salvo banner.
+    Rect visualFocusRect_{};
+    bool hasVisualFocus_ = false;
+    float radialAnim_ = 0.f;
+    float zoneFlash_ = 0.f;
+    bool neoUi_ = false;
+    bool crewSelected_ = false;
+    bool hasMedbay_ = false;
+    bool hasRepairTarget_ = false;
+    bool salvoHold_ = false;
+    int salvoReadyCount_ = 0;
+    bool salvoFireReady_ = false;
+    std::string salvoBanner_;
+    std::string focusInspector_;
     // Select: tap toggles help, hold peeks help, chord with other buttons.
     double selectHeld_ = -1;
     bool chorded_ = false;

@@ -3518,13 +3518,356 @@ void Run::semantic(const std::string& target, const std::string& action) {
                 ++selectedCount;
             }
         }
+        // Crew emergency triage: if any unselected living crew is critical (<30% HP)
+        // and not already in/heading to Medbay, jump to them first!
+        int medbayRoom = -1;
+        if (const auto* med = system(5)) {
+            medbayRoom = med->definition.room;
+        }
+        std::optional<std::size_t> criticalPick;
+        if (selectedCount != 1) {
+            float lowestPct = 0.30f;
+            for (const auto idx : selectable) {
+                const auto& c = crew_[idx];
+                const float maxHp =
+                    std::max(1.f, float(crewMaximumHealth(c.appearance.species) + c.healthBoost));
+                const float pct = float(c.health) / maxHp;
+                if (pct < lowestPct && !c.intruder && c.room != medbayRoom &&
+                    c.targetRoom != medbayRoom) {
+                    lowestPct = pct;
+                    criticalPick = idx;
+                }
+            }
+        }
         const std::size_t pick =
-            selectedCount == 1 ? selectable[(std::size_t(selectedPos) + 1) % selectable.size()]
-                               : selectable.front();
+            criticalPick.has_value()
+                ? *criticalPick
+                : (selectedCount == 1
+                       ? selectable[(std::size_t(selectedPos) + 1) % selectable.size()]
+                       : selectable.front());
         for (auto& c : crew_) {
             c.selected = false;
         }
         crew_[pick].selected = true;
+        return;
+    }
+    if (target == "pad_crew_medbay" && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        const auto* med = system(5);
+        if (!med) {
+            return;
+        }
+        int moved = 0;
+        for (auto& c : crew_) {
+            if (c.selected && !c.intruder && c.health > 0 && !c.dead && !c.dying && !c.controlled) {
+                order(c, med->definition.room, -1, false);
+                ++moved;
+            }
+        }
+        if (moved == 0) {
+            // If no crew selected, send the most injured player crew member to Medbay.
+            std::size_t hurtIdx = crew_.size();
+            float worstPct = 0.99f;
+            for (const auto idx : crewRoster()) {
+                const auto& c = crew_[idx];
+                if (c.intruder || c.health <= 0 || c.dead || c.dying || c.controlled) {
+                    continue;
+                }
+                const float maxHp =
+                    std::max(1.f, float(crewMaximumHealth(c.appearance.species) + c.healthBoost));
+                const float pct = float(c.health) / maxHp;
+                if (pct < worstPct) {
+                    worstPct = pct;
+                    hurtIdx = idx;
+                }
+            }
+            if (hurtIdx < crew_.size()) {
+                for (auto& c : crew_) {
+                    c.selected = false;
+                }
+                crew_[hurtIdx].selected = true;
+                order(crew_[hurtIdx], med->definition.room, -1, false);
+            }
+        }
+        return;
+    }
+    if (target == "pad_crew_repair" && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        // Pick highest-priority player room needing attention (fire/breach/damaged system).
+        auto priorityOf = [&](int roomId) -> int {
+            int score = 0;
+            if (auto hit = playerHazards_.find(roomId); hit != playerHazards_.end()) {
+                score += hit->second.fires * 120 + hit->second.breaches * 90;
+            }
+            for (const auto& s : systems_) {
+                if (s.definition.room == roomId && s.health < s.definition.power) {
+                    const int sysWeight = s.definition.id == 0   ? 100
+                                          : s.definition.id == 3 ? 95
+                                          : s.definition.id == 6 ? 88
+                                          : s.definition.id == 1 ? 82
+                                          : s.definition.id == 2 ? 75
+                                          : s.definition.id == 5 ? 70
+                                                                 : 50;
+                    score += sysWeight + (s.definition.power - s.health) * 15;
+                }
+            }
+            return score;
+        };
+        int bestRoom = -1;
+        int bestScore = 0;
+        for (const auto& r : ship_.rooms) {
+            const int sc = priorityOf(r.id);
+            if (sc > bestScore) {
+                bestScore = sc;
+                bestRoom = r.id;
+            }
+        }
+        if (bestRoom >= 0) {
+            int moved = 0;
+            for (auto& c : crew_) {
+                if (c.selected && !c.intruder && c.health > 0 && !c.dead && !c.dying &&
+                    !c.controlled) {
+                    order(c, bestRoom, -1, false);
+                    ++moved;
+                }
+            }
+            if (moved == 0) {
+                // Send nearest healthy player crew member.
+                SDL_FPoint goal{0.f, 0.f};
+                for (const auto& rm : ship_.rooms) {
+                    if (rm.id == bestRoom) {
+                        goal = {float(rm.x) + float(rm.w) * 0.5f, float(rm.y) + float(rm.h) * 0.5f};
+                        break;
+                    }
+                }
+                std::size_t bestCrew = crew_.size();
+                float bestDist = 1e18f;
+                for (const auto idx : crewRoster()) {
+                    const auto& c = crew_[idx];
+                    if (c.intruder || c.health <= 0 || c.dead || c.dying || c.controlled) {
+                        continue;
+                    }
+                    const float d = std::hypot(c.x - goal.x, c.y - goal.y);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        bestCrew = idx;
+                    }
+                }
+                if (bestCrew < crew_.size()) {
+                    for (auto& c : crew_) {
+                        c.selected = false;
+                    }
+                    crew_[bestCrew].selected = true;
+                    order(crew_[bestCrew], bestRoom, -1, false);
+                }
+            }
+        }
+        return;
+    }
+    if (target == "pad_evade_shift" && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        auto* eng = system(1);
+        if (!eng) {
+            return;
+        }
+        if (!evadeShiftActive_) {
+            evadeShiftBorrowed_.clear();
+            const int cap = systemCapacity(*eng);
+            int need = std::max(0, cap - eng->power);
+            // 1. Pull unused reactor first.
+            while (need > 0 && availablePower() > 0 && power(1, true)) {
+                --need;
+            }
+            // 2. Borrow from idle Medbay (5) then Oxygen (2) if still short.
+            const auto medbayIdle = [&]() {
+                const auto* med = system(5);
+                if (!med) {
+                    return false;
+                }
+                for (const auto& c : crew_) {
+                    if (!c.intruder && c.room == med->definition.room && c.health > 0 &&
+                        c.health < crewMaximumHealth(c.appearance.species) + c.healthBoost) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            std::vector<int> donors;
+            if (medbayIdle()) {
+                donors.push_back(5);
+            }
+            donors.push_back(2);
+            for (int donorId : donors) {
+                auto* donor = system(donorId);
+                if (!donor || systemLocked(*donor)) {
+                    continue;
+                }
+                int borrowed = 0;
+                while (need > 0 && donor->power > donor->bonusPower) {
+                    if (!power(donorId, false)) {
+                        break;
+                    }
+                    if (power(1, true)) {
+                        ++borrowed;
+                        --need;
+                    } else {
+                        power(donorId, true);
+                        break;
+                    }
+                }
+                if (borrowed > 0) {
+                    evadeShiftBorrowed_.push_back({donorId, borrowed});
+                }
+            }
+            evadeShiftActive_ = true;
+            message_ = "EVADE SHIFT ON";
+            messageTick_ = animation_;
+        } else {
+            // Restore borrowed power bars from Engines back to donor systems.
+            for (const auto& [donorId, count] : evadeShiftBorrowed_) {
+                for (int i = 0; i < count; ++i) {
+                    if (power(1, false)) {
+                        power(donorId, true);
+                    }
+                }
+            }
+            evadeShiftBorrowed_.clear();
+            evadeShiftActive_ = false;
+            message_ = "EVADE SHIFT OFF";
+            messageTick_ = animation_;
+        }
+        return;
+    }
+    if (target == "pad_power_preset_save" && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        auto& slot = powerPresets_[std::size_t(activePowerPreset_)];
+        slot.clear();
+        for (const auto& s : systems_) {
+            if (!passive(s.definition.id) && s.definition.id != 3 && s.definition.id != 4) {
+                slot[s.definition.id] = s.power;
+            }
+        }
+        message_ = activePowerPreset_ == 0 ? "SAVED POWER PRESET 1" : "SAVED POWER PRESET 2";
+        messageTick_ = animation_;
+        audio_.sound("powerUpSystem");
+        return;
+    }
+    if (target == "pad_power_preset_swap" && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        // Snapshot current slot if not yet initialized.
+        auto& cur = powerPresets_[std::size_t(activePowerPreset_)];
+        if (cur.empty()) {
+            for (const auto& s : systems_) {
+                if (!passive(s.definition.id) && s.definition.id != 3 && s.definition.id != 4) {
+                    cur[s.definition.id] = s.power;
+                }
+            }
+        }
+        activePowerPreset_ = 1 - activePowerPreset_;
+        auto& next = powerPresets_[std::size_t(activePowerPreset_)];
+        if (next.empty()) {
+            // Default Preset 2 = Recovery (full Medbay + O2, remaining to Shields/Engines).
+            for (const auto& s : systems_) {
+                if (!passive(s.definition.id) && s.definition.id != 3 && s.definition.id != 4) {
+                    next[s.definition.id] =
+                        (s.definition.id == 5 || s.definition.id == 2) ? s.definition.power : 0;
+                }
+            }
+            if (const auto* sh = system(0)) {
+                next[0] = sh->definition.power;
+            }
+            if (const auto* en = system(1)) {
+                next[1] = std::min(1, en->definition.power);
+            }
+        }
+        // Step 1: reduce systems above target.
+        for (const auto& [sysId, goal] : next) {
+            auto* s = system(sysId);
+            if (!s) {
+                continue;
+            }
+            int guard = 16;
+            while (s->power > goal && guard-- > 0 && power(sysId, false)) {
+            }
+        }
+        // Step 2: raise systems below target (Medbay/O2/Shields/Engines priority).
+        for (int sysId : {5, 2, 0, 1, 9, 10, 11, 13, 14, 15}) {
+            auto it = next.find(sysId);
+            if (it == next.end()) {
+                continue;
+            }
+            auto* s = system(sysId);
+            if (!s) {
+                continue;
+            }
+            int guard = 16;
+            while (s->power < it->second && guard-- > 0 && power(sysId, true)) {
+            }
+        }
+        evadeShiftActive_ = false;
+        evadeShiftBorrowed_.clear();
+        message_ = activePowerPreset_ == 0 ? "POWER PRESET 1" : "POWER PRESET 2 (RECOVERY)";
+        messageTick_ = animation_;
+        return;
+    }
+    if (target == "pad_salvo_fire" && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        bool hasShieldBreaker = false;
+        for (std::size_t i = 0; i < combatWeapons_.size() && i < ship_.weapons.size(); ++i) {
+            const auto& w = combatWeapons_[i];
+            if (i < weaponPower_.size() && weaponPower_[i] && w.salvoHold &&
+                w.volleyRemaining > 0 && w.chargeLevel > 0) {
+                const auto& e = catalog_.equipment(ship_.weapons[i]);
+                if (e.type != "BEAM" && e.type != "MISSILES" && e.type != "BOMB") {
+                    hasShieldBreaker = true;
+                }
+            }
+        }
+        int released = 0;
+        for (std::size_t i = 0; i < combatWeapons_.size() && i < ship_.weapons.size(); ++i) {
+            auto& w = combatWeapons_[i];
+            if (i < weaponPower_.size() && weaponPower_[i] && w.salvoHold &&
+                w.volleyRemaining > 0 && w.chargeLevel > 0) {
+                const auto& e = catalog_.equipment(ship_.weapons[i]);
+                w.salvoHold = false;
+                w.salvoDelayTicks = !hasShieldBreaker                 ? 0
+                                    : e.type == "BEAM"                ? 22
+                                    : (e.type == "MISSILES" || e.type == "BOMB") ? 10
+                                                                      : 0;
+                ++released;
+            }
+        }
+        if (released > 0) {
+            audio_.sound("buttonOn");
+        }
+        return;
+    }
+    if (target == "pad_salvo_toggle" && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        salvoHoldMode_ = !salvoHoldMode_;
+        if (!salvoHoldMode_) {
+            semantic("pad_salvo_fire", "click");
+            for (auto& w : combatWeapons_) {
+                w.salvoHold = false;
+            }
+        }
+        message_ = salvoHoldMode_ ? "SALVO SYNC ON" : "SALVO SYNC OFF";
+        messageTick_ = animation_;
+        audio_.sound(salvoHoldMode_ ? "buttonOn" : "buttonOff");
         return;
     }
     if ((target.starts_with("pad_room:") || target.starts_with("pad_enemy_room:")) &&
@@ -4021,7 +4364,7 @@ void Run::renderCrewRosterSkills() {
 }
 
 void Run::tooltip() {
-    if (doorCursorMode() > 0) {
+    if (doorCursorMode() > 0 || suppressTooltips_) {
         return;
     }
     const auto living = crewRoster();
@@ -4115,9 +4458,11 @@ void Run::tooltip() {
                            std::to_string(std::max(1, int(member.health))),
                            std::to_string(int(crewMaximumHealth(member.appearance.species) +
                                               member.healthBoost)));
+#ifndef __vita__
             if (i < crewKeyNames_.size() && !crewKeyNames_[i].empty()) {
                 value += "\n" + format("hotkey", crewKeyNames_[i]);
             }
+#endif
             x = 191;
             y = 155.f + i * 30;
             break;
@@ -4145,7 +4490,11 @@ void Run::tooltip() {
         value = tr(hudTooltip);
     } else if (panel_.empty() && !event_ && !mapOpen_ && jumpTicks_ == 0 && !defeated_) {
         if (Rect{625, 22, 74, 55}.contains(mouseX_, mouseY_)) {
+#ifdef __vita__
+            value = format("ship_info", "L + Triangle");
+#else
             value = format("ship_info", "U");
+#endif
         } else if (hudOptionsRect().contains(mouseX_, mouseY_)) {
             value = tr("open_options");
         } else if (hudStoreAvailable() && hudStoreRect().contains(mouseX_, mouseY_)) {
@@ -4218,11 +4567,17 @@ void Run::tooltip() {
         if (s.ion > 0) {
             value += "\n-" + tr("ioned");
         }
+#ifndef __vita__
         std::string k = id == 0 ? "A" : id == 1 ? "S" : id == 5 ? "D" : id == 2 ? "F" : "";
         if (!k.empty()) {
             value +=
                 "\n\n" + format("add_power", k) + "\n" + format("remove_power", "Shift + " + k);
         }
+#else
+        if (!passive(id)) {
+            value += "\n\nCross: Add Power\nCircle: Remove Power";
+        }
+#endif
     };
     for (int id : {0, 1, 5, 13, 2, 9, 10, 11, 14, 15, 3, 4, 6, 7, 8, 12}) {
         if (const auto* source = system(id)) {
@@ -4239,10 +4594,18 @@ void Run::tooltip() {
     }
     float sy = 154.f + living.size() * 30;
     if (Rect{11, sy - 4, 40, 40}.contains(mouseX_, mouseY_)) {
+#ifdef __vita__
+        value = format("save_stations_tooltip", "Hold R Radial");
+#else
         value = format("save_stations_tooltip", "/");
+#endif
     }
     if (Rect{52, sy - 4, 40, 40}.contains(mouseX_, mouseY_)) {
+#ifdef __vita__
+        value = format("ret_stations_tooltip", "Hold L + Cross");
+#else
         value = format("ret_stations_tooltip", "ENTER");
+#endif
     }
     bool staticTooltip = x == 191;
     for (bool drone : {false, true}) {

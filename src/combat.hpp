@@ -367,6 +367,9 @@ struct CombatWeapon {
     std::vector<SDL_FPoint> volleyPoints;
     int volleyIndex = 0;
     float entryAngle = 0;
+    // Transient handheld Hold-Fire Salvo Sync state (player-only, not serialized).
+    bool salvoHold = false;
+    int salvoDelayTicks = 0;
 
     void clearTargets(bool force = false) {
         // ClearAiming40c080 refuses to cancel the unconstructed remainder
@@ -383,6 +386,8 @@ struct CombatWeapon {
         targetGoal = volleyRemaining = volleyIndex = 0;
         volleyTimer = 0;
         targetFirstPending = targetSelf = volleySelf = queued = false;
+        salvoHold = false;
+        salvoDelayTicks = 0;
     }
 
     friend void to_json(nlohmann::json& j, const CombatWeapon& weapon) {

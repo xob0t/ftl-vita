@@ -2577,6 +2577,8 @@ void Run::targetWeapon(int id, bool self, const SDL_FPoint* aim) {
     weapon.targetSelf = self;
     weapon.queued = true;
     weapon.autofire = autofire_ != forceAutofire_;
+    weapon.salvoHold = salvoHoldMode_ && !self;
+    weapon.salvoDelayTicks = 0;
     // WeaponControl::Fire553950 submits even while uncharged. The factory
     // samples its entry angle at submission, then waits for charge in Update.
     weapon.volleyRoom = weapon.targetRoom;
@@ -6874,7 +6876,12 @@ void Run::advanceCombatSystem(int owner, std::size_t systemIndex) {
                 finishFactory();
                 continue;
             }
-            if (w.volleyRemaining > 0 && w.chargeLevel > 0 && ammunition >= e.missiles) {
+            if (owner == 0 && w.salvoDelayTicks > 0) {
+                --w.salvoDelayTicks;
+            }
+            const bool salvoHolding = owner == 0 && (w.salvoHold || w.salvoDelayTicks > 0);
+            if (!salvoHolding && w.volleyRemaining > 0 && w.chargeLevel > 0 &&
+                ammunition >= e.missiles) {
                 const int initialTargets = e.chargeLevels > 1 ? std::max(1, w.targetGoal)
                                            : e.type == "BEAM" ? 1
                                                               : std::max(1, e.shots);

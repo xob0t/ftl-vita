@@ -1964,6 +1964,24 @@ class Run {
     bool apPrevCritHull_ = false;
     bool apPrevWeaponsReady_ = false;
     std::string autoPauseBanner_;
+    // Handheld combat QoL: Hold-Fire Salvo Sync, 1-tap Evade Shift, Power Presets.
+    bool salvoHoldMode_ = false;
+    bool evadeShiftActive_ = false;
+    std::vector<std::pair<int, int>> evadeShiftBorrowed_;
+    std::array<std::map<int, int>, 2> powerPresets_{};
+    int activePowerPreset_ = 0;
+    bool suppressTooltips_ = false;
+    bool neoUi() const {
+        return options_.uiStyle == 0;
+    }
+    void renderNeoEdgeGlow();
+    void renderNeoStatusHud();
+    void renderNeoCrewHud();
+    void renderNeoWeaponDeck(int x);
+    void renderNeoEventDialog();
+    void renderNeoStoreLoadout();
+    void renderPursuitPlanner();
+    void renderPauseVitaTelemetry();
     RandomStream combatRandom_{0};
     RandomStream resourceFeedbackRandom_{0};
     std::uint64_t nextProjectile_ = 1;
@@ -2729,6 +2747,26 @@ public:
 
     void userPaused(bool paused) {
         userPause_ = paused;
+    }
+
+    void forceSleepPause(const std::string& reason) {
+        if (!open_ || defeated_) {
+            return;
+        }
+        userPause_ = true;
+        autoPauseBanner_ = reason;
+    }
+
+    void setSuppressTooltips(bool suppress) {
+        suppressTooltips_ = suppress;
+    }
+
+    bool salvoHoldMode() const {
+        return salvoHoldMode_;
+    }
+
+    bool evadeShiftActive() const {
+        return evadeShiftActive_;
     }
 
     void semantic(const std::string& target, const std::string& action);

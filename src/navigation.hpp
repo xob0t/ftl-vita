@@ -24,6 +24,9 @@ struct RadialEntry {
     // Either hotkey (via Menu::padHotkey) or semantic (via Menu::semantic).
     std::string hotkey;
     std::string semantic;
+    std::string iconPath;
+    std::string badge;
+    float progress = 0.f;
     bool enabled = true;
     bool active = false;
 };
@@ -89,6 +92,8 @@ struct NavItem {
     std::string secondaryTarget;
     // Optional item ID to focus after confirming when Shift is not held.
     std::string focusAfterConfirm;
+    // Compact 1-line OLED telemetry shown in the Focus Inspector Ribbon.
+    std::string inspector;
 
     bool has(Flag flag) const {
         return (flags & flag) != 0;
@@ -144,11 +149,19 @@ struct NavScreen {
     // Flight HUD: player doors for room-centric door quick-toggle & Smart Vent.
     bool hasDoorControl = false;
     std::vector<ShipDoorInfo> doors;
-    // Flight HUD state flags for focus zones and auto-target snap.
+    // Flight HUD state flags for focus zones, Neo-Tactical OLED, triage & salvo sync.
     bool armed = false;
     bool selfOnlyAim = false;
     bool enemyPresent = false;
     bool allCrewSelected = false;
+    bool crewSelected = false;
+    bool hasMedbay = false;
+    bool hasRepairTarget = false;
+    bool neoUi = false;
+    bool salvoHold = false;
+    int salvoReadyCount = 0;
+    bool salvoFireReady = false;
+    std::string salvoBanner;
     // The combat HUD: D-pad fires weapon shortcuts, face buttons and
     // shoulders are gameplay hotkeys, the left stick moves between rooms.
     bool flight = false;

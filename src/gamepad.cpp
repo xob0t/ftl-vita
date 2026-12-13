@@ -208,6 +208,8 @@ PadInput GamepadDevice::read() {
         if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &back, 1) > 0 && back.reportNum > 0) {
             if (rearTouchMode_ == 2) {
                 input.boost = true;
+            } else if (rearTouchMode_ == 3) {
+                input.rearEvade = true;
             } else if (rearTouchMode_ == 1) {
                 for (unsigned i = 0; i < back.reportNum; ++i) {
                     if (back.report[i].x < 960) {

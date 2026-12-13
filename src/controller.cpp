@@ -504,7 +504,14 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         doorMode_ = false;
         squareHeld_ = -1;
         squareHoldFired_ = false;
-        borderDoors_.clear();
+        shipDoors_.clear();
+        doorFocusId_ = -1;
+        doorModeRoom_ = -1;
+        hasVisualFocus_ = false;
+        radialAnim_ = 0.f;
+        zoneFlash_ = 0.f;
+        focusInspector_.clear();
+        salvoBanner_.clear();
         previous_ = {};
         help_ = false;
         helpLocked_ = false;
@@ -621,6 +628,35 @@ std::vector<PadAction> Controller::update(const PadInput& input,
             }
         }
     };
+    const auto pickInitialDoor = [&](int roomId) -> int {
+        int fallback = -1;
+        for (const auto& d : screen.doors) {
+            if (d.roomA == roomId || d.roomB == roomId) {
+                if (!d.locked) {
+                    return d.id;
+                }
+                if (fallback < 0) {
+                    fallback = d.id;
+                }
+            }
+        }
+        if (fallback >= 0) {
+            return fallback;
+        }
+        return screen.doors.empty() ? -1 : screen.doors.front().id;
+    };
+    const auto enterDoorMode = [&](int roomId) {
+        if (!screen.hasDoorControl || screen.doors.empty()) {
+            return;
+        }
+        doorMode_ = true;
+        doorModeRoom_ = roomId;
+        shipDoors_ = screen.doors;
+        doorFocusId_ = pickInitialDoor(roomId);
+        // Lock directions until stick returns to center so releasing R from the
+        // radial wheel never causes an accidental move or toggle on frame 1.
+        directionLocked_ = true;
+    };
     const auto fireRadial = [&](int idx) {
         if (idx < 0 || idx >= int(screen.radial.size())) {
             return;
@@ -634,10 +670,11 @@ std::vector<PadAction> Controller::update(const PadInput& input,
                 if (activeZone_ != NavZone::PlayerShip) {
                     jumpToZone(NavZone::PlayerShip);
                 }
-                if (parseRoomId(focus_) >= 0) {
-                    doorMode_ = true;
-                    doorModeRoom_ = parseRoomId(focus_);
+                int rid = parseRoomId(focus_);
+                if (rid < 0) {
+                    rid = parseRoomId(lastPlayerFocus_);
                 }
+                enterDoorMode(rid);
             }
             return;
         }
@@ -723,26 +760,26 @@ std::vector<PadAction> Controller::update(const PadInput& input,
             beamRoomsHit_ = 0;
         }
         if (doorMode_) {
-            const int rid = parseRoomId(focus_);
-            if (!screen.hasDoorControl || activeZone_ != NavZone::PlayerShip || rid < 0) {
+            if (!screen.hasDoorControl || screen.doors.empty()) {
                 doorMode_ = false;
-                borderDoors_.clear();
+                shipDoors_.clear();
+                doorFocusId_ = -1;
             } else {
-                doorModeRoom_ = rid;
-                borderDoors_.clear();
-                for (const auto& d : screen.doors) {
-                    if (d.roomA != rid && d.roomB != rid) {
-                        continue;
+                shipDoors_ = screen.doors;
+                const auto foundDoor = std::ranges::find_if(
+                    shipDoors_, [&](const ShipDoorInfo& d) { return d.id == doorFocusId_; });
+                if (foundDoor == shipDoors_.end()) {
+                    doorFocusId_ = pickInitialDoor(doorModeRoom_);
+                } else {
+                    const int rid = foundDoor->roomA >= 0 ? foundDoor->roomA : foundDoor->roomB;
+                    if (rid >= 0) {
+                        doorModeRoom_ = rid;
                     }
-                    const int dir =
-                        d.vertical
-                            ? (d.centre.x < focusRect_.x + focusRect_.w * 0.5f ? 3 : 1)
-                            : (d.centre.y < focusRect_.y + focusRect_.h * 0.5f ? 0 : 2);
-                    borderDoors_.push_back({d.id, dir, d.centre, d.open, d.airlock, d.locked});
                 }
             }
         } else {
-            borderDoors_.clear();
+            shipDoors_.clear();
+            doorFocusId_ = -1;
         }
     } else {
         wasArmed_ = false;
@@ -755,7 +792,8 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         doorMode_ = false;
         squareHeld_ = -1;
         squareHoldFired_ = false;
-        borderDoors_.clear();
+        shipDoors_.clear();
+        doorFocusId_ = -1;
     }
 
     // Track L/R hold states for console-native flight chords & radial wheel.
@@ -885,6 +923,54 @@ std::vector<PadAction> Controller::update(const PadInput& input,
             }
         }
     }
+    const auto navigateDoor = [&](int ddx, int ddy) {
+        if (shipDoors_.empty()) {
+            return;
+        }
+        int curIdx = -1;
+        for (std::size_t i = 0; i < shipDoors_.size(); ++i) {
+            if (shipDoors_[i].id == doorFocusId_) {
+                curIdx = int(i);
+                break;
+            }
+        }
+        if (curIdx < 0) {
+            doorFocusId_ = shipDoors_.front().id;
+            return;
+        }
+        const SDL_FPoint origin = shipDoors_[std::size_t(curIdx)].centre;
+        int bestIdx = -1;
+        float bestScore = 1e18f;
+        for (std::size_t i = 0; i < shipDoors_.size(); ++i) {
+            if (int(i) == curIdx) {
+                continue;
+            }
+            const float vx = shipDoors_[i].centre.x - origin.x;
+            const float vy = shipDoors_[i].centre.y - origin.y;
+            const float along = vx * float(ddx) + vy * float(ddy);
+            if (along <= 4.f) {
+                continue;
+            }
+            const float perp = std::abs(vx * float(ddy) - vy * float(ddx));
+            if (perp > along * 2.2f + 22.f) {
+                continue;
+            }
+            const float score = along + perp * 2.4f;
+            if (score < bestScore) {
+                bestScore = score;
+                bestIdx = int(i);
+            }
+        }
+        if (bestIdx >= 0) {
+            doorFocusId_ = shipDoors_[std::size_t(bestIdx)].id;
+            const auto& nd = shipDoors_[std::size_t(bestIdx)];
+            const int rid = nd.roomA >= 0 ? nd.roomA : nd.roomB;
+            if (rid >= 0) {
+                doorModeRoom_ = rid;
+                jumpFocus("room:" + std::to_string(rid));
+            }
+        }
+    };
     if (dx == 0 && dy == 0) {
         directionLocked_ = false;
         heldDx_ = heldDy_ = 0;
@@ -894,23 +980,19 @@ std::vector<PadAction> Controller::update(const PadInput& input,
             heldDy_ = dy;
             repeatLeft_ = firstRepeat;
             if (nativeFlight && doorMode_) {
-                const int dir = dy < 0 ? 0 : dx > 0 ? 1 : dy > 0 ? 2 : 3;
-                for (const auto& bd : borderDoors_) {
-                    if (bd.dir == dir && !bd.locked) {
-                        actions.push_back(PadAction::named(
-                            PadAction::Type::Semantic,
-                            "pad_toggle_door:" + std::to_string(bd.id),
-                            "click"));
-                    }
-                }
+                navigateDoor(dx, dy);
             } else {
                 navigate(screen, dx, dy, actions);
             }
-        } else if (!doorMode_) {
+        } else {
             repeatLeft_ -= seconds;
             if (repeatLeft_ <= 0) {
                 repeatLeft_ = std::max(repeatLeft_ + repeatRate, 0.02);
-                navigate(screen, dx, dy, actions);
+                if (nativeFlight && doorMode_) {
+                    navigateDoor(dx, dy);
+                } else {
+                    navigate(screen, dx, dy, actions);
+                }
             }
         }
     } else {
@@ -955,14 +1037,21 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         actions.push_back(PadAction::named(PadAction::Type::Semantic, spec, "click"));
     } else if (nativeFlight && doorMode_ && pressed(PadButton::Confirm) && !helpLocked_) {
         device_ = Device::Pad;
-        for (const auto& bd : borderDoors_) {
-            if (!bd.locked) {
+        for (const auto& sd : shipDoors_) {
+            if (sd.id == doorFocusId_ && !sd.locked) {
                 actions.push_back(PadAction::named(
                     PadAction::Type::Semantic,
-                    "pad_toggle_door:" + std::to_string(bd.id),
+                    "pad_toggle_door:" + std::to_string(sd.id),
                     "click"));
+                break;
             }
         }
+    } else if (nativeFlight && !screen.armed && activeZone_ == NavZone::EnemyShip &&
+               screen.salvoReadyCount > 0 && item && item->has(NavItem::NoConfirm) &&
+               pressed(PadButton::Confirm) && !helpLocked_ && !select) {
+        // 1-tap coordinated salvo release when focused on an enemy room with staged weapons ready.
+        device_ = Device::Pad;
+        actions.push_back(PadAction::named(PadAction::Type::Semantic, "pad_salvo_fire", "click"));
     } else if (pressed(PadButton::Confirm) && !helpLocked_) {
         device_ = Device::Pad;
         if (select) {
@@ -1116,6 +1205,12 @@ std::vector<PadAction> Controller::update(const PadInput& input,
             } else if (nativeFlight && rModifier && pressed(weapons[i].first)) {
                 rChorded_ = true;
                 hotkey(rChorded[i].second);
+            } else if (nativeFlight && lModifier && pressed(weapons[i].first)) {
+                lChorded_ = true;
+                static constexpr std::array<const char*, 4> lDpadSem{
+                    "pad_crew_medbay", "pad_evade_shift", "pad_crew_repair", "pad_salvo_toggle"};
+                actions.push_back(
+                    PadAction::named(PadAction::Type::Semantic, lDpadSem[i], "click"));
             } else if (pressed(weapons[i].first) && !select && !rModifier && !lModifier &&
                        !doorMode_) {
                 hotkey(weapons[i].second);
@@ -1166,7 +1261,15 @@ std::vector<PadAction> Controller::update(const PadInput& input,
                 squareHoldFired_ = false;
                 hotkey("jump");
             } else if (doorMode_ && pressed(PadButton::West)) {
-                doorMode_ = false;
+                // Square in Door Mode toggles all unlocked bordering doors of the current room.
+                for (const auto& sd : shipDoors_) {
+                    if ((sd.roomA == doorModeRoom_ || sd.roomB == doorModeRoom_) && !sd.locked) {
+                        actions.push_back(PadAction::named(
+                            PadAction::Type::Semantic,
+                            "pad_toggle_door:" + std::to_string(sd.id),
+                            "click"));
+                    }
+                }
                 squareHeld_ = -1;
                 squareHoldFired_ = true;
             } else if (pressed(PadButton::West) && !select && !radialOpen_) {
@@ -1175,17 +1278,26 @@ std::vector<PadAction> Controller::update(const PadInput& input,
             } else if (input.held(PadButton::West) && !select && !lModifier && !radialOpen_ &&
                        squareHeld_ >= 0 && !squareHoldFired_) {
                 squareHeld_ += seconds;
-                if (squareHeld_ >= 0.20 && screen.hasDoorControl &&
-                    activeZone_ == NavZone::PlayerShip && parseRoomId(focus_) >= 0) {
-                    doorMode_ = true;
-                    doorModeRoom_ = parseRoomId(focus_);
-                    squareHoldFired_ = true;
+                if (squareHeld_ >= 0.30) {
+                    if (activeZone_ == NavZone::PowerRail) {
+                        actions.push_back(PadAction::named(
+                            PadAction::Type::Semantic, "pad_power_preset_save", "click"));
+                        squareHoldFired_ = true;
+                    } else if (screen.hasDoorControl && activeZone_ == NavZone::PlayerShip &&
+                               parseRoomId(focus_) >= 0) {
+                        enterDoorMode(parseRoomId(focus_));
+                        squareHoldFired_ = true;
+                    }
                 }
             } else if (released(PadButton::West) && squareHeld_ >= 0) {
                 if (!squareHoldFired_) {
-                    if (screen.enemyPresent) {
+                    if (activeZone_ == NavZone::PowerRail) {
+                        actions.push_back(PadAction::named(
+                            PadAction::Type::Semantic, "pad_power_preset_swap", "click"));
+                    } else if (screen.enemyPresent) {
                         jumpToZone(activeZone_ == NavZone::EnemyShip ? NavZone::PlayerShip
                                                                      : NavZone::EnemyShip);
+                        zoneFlash_ = 1.f;
                     } else {
                         hotkey("jump");
                     }
@@ -1253,6 +1365,10 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         if (pressed(PadButton::RightStick) && !rightStickUsed && !perfCombo_) {
             hotkey("activate_cloak");
         }
+        if (input.rearEvade && !previous_.rearEvade) {
+            actions.push_back(
+                PadAction::named(PadAction::Type::Semantic, "pad_evade_shift", "click"));
+        }
     } else {
         lHeld_ = -1;
         lAllFired_ = false;
@@ -1318,9 +1434,43 @@ std::vector<PadAction> Controller::update(const PadInput& input,
     const int finalFocus = focusVisible_ ? find(screen, focus_) : -1;
     hasFocusItem_ = finalFocus >= 0;
     focusDim_ = finalFocus >= 0 && screen.items[std::size_t(finalFocus)].has(NavItem::DimFocus);
+    neoUi_ = screen.neoUi;
+    crewSelected_ = screen.crewSelected;
+    hasMedbay_ = screen.hasMedbay;
+    hasRepairTarget_ = screen.hasRepairTarget;
+    salvoHold_ = screen.salvoHold;
+    salvoReadyCount_ = screen.salvoReadyCount;
+    salvoFireReady_ = screen.salvoFireReady;
+    salvoBanner_ = screen.salvoBanner;
+    focusInspector_ =
+        finalFocus >= 0 ? screen.items[std::size_t(finalFocus)].inspector : std::string{};
     if (finalFocus >= 0) {
         focusRect_ = screen.items[std::size_t(finalFocus)].rect;
+        const float dt = float(std::min(seconds, 1.0 / 30.0));
+        if (!hasVisualFocus_) {
+            visualFocusRect_ = focusRect_;
+            hasVisualFocus_ = true;
+        } else {
+            const float alpha = 1.f - std::exp(-28.f * dt);
+            auto lerpSnap = [&](float cur, float goal) {
+                const float next = cur + (goal - cur) * alpha;
+                return std::abs(goal - next) < 0.6f ? goal : next;
+            };
+            visualFocusRect_.x = lerpSnap(visualFocusRect_.x, focusRect_.x);
+            visualFocusRect_.y = lerpSnap(visualFocusRect_.y, focusRect_.y);
+            visualFocusRect_.w = lerpSnap(visualFocusRect_.w, focusRect_.w);
+            visualFocusRect_.h = lerpSnap(visualFocusRect_.h, focusRect_.h);
+        }
+    } else {
+        hasVisualFocus_ = false;
     }
+    const float animDt = float(std::min(seconds, 1.0 / 30.0));
+    if (radialOpen_) {
+        radialAnim_ = std::min(1.f, radialAnim_ + animDt / 0.07f);
+    } else {
+        radialAnim_ = 0.f;
+    }
+    zoneFlash_ = std::max(0.f, zoneFlash_ - animDt * 5.f);
     buildPrompts(screen);
     return actions;
 }
@@ -1368,8 +1518,9 @@ void Controller::buildPrompts(const NavScreen& screen) {
         }
         if (!classicMode_ && doorMode_) {
             prompts_.clear();
-            prompts_.push_back({PadButton::Left, "Toggle door", PadButton::Right});
-            prompts_.push_back({PadButton::Confirm, "Toggle all"});
+            prompts_.push_back({PadButton::Left, "Pick door", PadButton::Right});
+            prompts_.push_back({PadButton::Confirm, "Toggle door"});
+            prompts_.push_back({PadButton::West, "Toggle room"});
             prompts_.push_back({PadButton::North, "Smart vent"});
             prompts_.push_back({PadButton::Cancel, "Done"});
             return;
@@ -1380,8 +1531,13 @@ void Controller::buildPrompts(const NavScreen& screen) {
         if (!classicMode_) {
             if (activeZone_ == NavZone::PowerRail) {
                 prompts_.push_back({PadButton::Left, "Step", PadButton::Right});
+                prompts_.push_back({PadButton::West, "Preset"});
                 prompts_.push_back({PadButton::R, "Exit rail"});
             } else {
+                if (activeZone_ == NavZone::EnemyShip && screen.salvoReadyCount > 0 &&
+                    !screen.armed) {
+                    prompts_.push_back({PadButton::Confirm, "Fire Salvo"});
+                }
                 prompts_.push_back(
                     {PadButton::West, screen.enemyPresent ? "Flip ship" : "Star map"});
                 prompts_.push_back({PadButton::R, "Power / Wheel"});
@@ -1503,15 +1659,15 @@ void Controller::drawFocus(Renderer& renderer) const {
     renderer.setClip(std::nullopt);
     renderer.setTint(1);
     renderer.setTransform();
-    if (focusVisible_ && hasFocusItem_ && !pointerOnly_ && !help_ && !beamMode_) {
+    if (focusVisible_ && hasFocusItem_ && !pointerOnly_ && !help_ && !beamMode_ && !doorMode_) {
         const float pulse = .5f + .5f * float(std::sin(time_ * 5));
-        // Snap brackets to integer logical coordinates and animate opacity so
-        // 1px strokes never shimmer on 960x544.
+        const Rect baseRect = hasVisualFocus_ ? visualFocusRect_ : focusRect_;
+        // Snap eased brackets to integer logical coordinates so 1px strokes never shimmer.
         const float pad = focusDim_ ? 4.f : 5.f;
-        const Rect r{std::round(focusRect_.x - pad),
-                     std::round(focusRect_.y - pad),
-                     std::round(focusRect_.w + pad * 2),
-                     std::round(focusRect_.h + pad * 2)};
+        const Rect r{std::round(baseRect.x - pad),
+                     std::round(baseRect.y - pad),
+                     std::round(baseRect.w + pad * 2),
+                     std::round(baseRect.h + pad * 2)};
         const float arm = std::clamp(std::floor(std::min(r.w, r.h) / 3), 7.f, 16.f);
         if (focusDim_) {
             frame(renderer, r, 1, {160, 178, 174, 90});
@@ -1579,26 +1735,47 @@ void Controller::drawFocus(Renderer& renderer) const {
         frame(renderer, {bx, by, bw, 24}, 2, col);
         renderer.text(font, badge, bx + bw * 0.5f, by + 3, 1, col, true);
     }
-    // Room-centric door quick-toggle badges on each bordering door.
+    // Ship-wide spatial door cursor: subtle status dots on every door across the ship,
+    // plus a glowing target ring and OPEN/CLOSED/AIRLOCK tag on the focused door.
     if (flight_ && !classicMode_ && doorMode_ && !help_) {
-        for (const auto& bd : borderDoors_) {
-            const float dx = std::round(bd.centre.x);
-            const float dy = std::round(bd.centre.y);
-            const SDL_Color bg = bd.locked    ? SDL_Color{90, 90, 90, 210}
-                                 : bd.airlock ? SDL_Color{255, 160, 64, 235}
-                                 : bd.open    ? SDL_Color{112, 236, 224, 235}
-                                              : ivory;
-            disc(renderer, dx, dy, 10.f, shadow);
-            disc(renderer, dx, dy, 8.f, bg);
-            if (bd.dir == 0) {
-                renderer.polygon({{dx, dy - 4.5f}, {dx + 4.5f, dy + 3}, {dx - 4.5f, dy + 3}}, teal);
-            } else if (bd.dir == 1) {
-                renderer.polygon({{dx + 4.5f, dy}, {dx - 3, dy - 4.5f}, {dx - 3, dy + 4.5f}}, teal);
-            } else if (bd.dir == 2) {
-                renderer.polygon({{dx, dy + 4.5f}, {dx + 4.5f, dy - 3}, {dx - 4.5f, dy - 3}}, teal);
-            } else {
-                renderer.polygon({{dx - 4.5f, dy}, {dx + 3, dy - 4.5f}, {dx + 3, dy + 4.5f}}, teal);
+        const float pulse = .5f + .5f * float(std::sin(time_ * 7));
+        const ShipDoorInfo* focused = nullptr;
+        for (const auto& sd : shipDoors_) {
+            const float dx = std::round(sd.centre.x);
+            const float dy = std::round(sd.centre.y);
+            const bool isSel = sd.id == doorFocusId_;
+            if (isSel) {
+                focused = &sd;
+                continue;
             }
+            const SDL_Color bg = sd.locked    ? SDL_Color{85, 85, 90, 175}
+                                 : sd.airlock ? (sd.open ? SDL_Color{255, 110, 64, 225}
+                                                         : SDL_Color{235, 165, 72, 195})
+                                 : sd.open    ? SDL_Color{92, 232, 218, 215}
+                                              : SDL_Color{220, 230, 218, 175};
+            disc(renderer, dx, dy, 6.f, shadow);
+            disc(renderer, dx, dy, 4.5f, bg);
+        }
+        if (focused) {
+            const float dx = std::round(focused->centre.x);
+            const float dy = std::round(focused->centre.y);
+            const SDL_Color ringCol = focused->locked    ? SDL_Color{170, 170, 175, 255}
+                                      : focused->airlock ? SDL_Color{255, 175, 70, 255}
+                                      : focused->open    ? SDL_Color{112, 245, 230, 255}
+                                                         : yellow;
+            disc(renderer, dx, dy, 13.f + 1.5f * pulse, shadow);
+            disc(renderer, dx, dy, 10.5f + 1.f * pulse, ringCol);
+            disc(renderer, dx, dy, 6.f, teal);
+            disc(renderer, dx, dy, 3.f, ringCol);
+            const std::string tag = focused->locked    ? "LOCKED"
+                                    : focused->airlock ? (focused->open ? "AIRLOCK OPEN" : "AIRLOCK")
+                                    : focused->open    ? "DOOR OPEN"
+                                                       : "DOOR CLOSED";
+            const float tw = renderer.measure(font, tag) + 16.f;
+            const float tx = std::clamp(std::round(dx - tw * 0.5f), 8.f, 1272.f - tw);
+            const float ty = std::max(72.f, std::round(dy - 34.f));
+            renderer.neoPanel({tx, ty, tw, 22.f}, {10, 22, 28, 238}, ringCol, 5.f, 1.5f);
+            renderer.text(font, tag, tx + tw * 0.5f, ty + 2.f, 1.f, ringCol, true);
         }
     }
 }
@@ -1611,7 +1788,29 @@ void Controller::drawOverlay(Renderer& renderer) const {
     renderer.setTint(1);
     renderer.setTransform();
     auto& font = renderer.font("fonts/JustinFont12Bold.font");
-    // Hold-L command strip (cross-hand: left hand holds L, right hand taps face buttons).
+    // Neo-Tactical OLED Salvo Sync Telemetry Pill + 1-line Focus Inspector Ribbon.
+    if (flight_ && !classicMode_ && !help_ && !radialOpen_ && !doorMode_ && !beamMode_) {
+        float ribbonY = 582.f;
+        if (!salvoBanner_.empty()) {
+            const SDL_Color sCol = salvoFireReady_ ? yellow : SDL_Color{112, 236, 224, 255};
+            const float sw = renderer.measure(font, salvoBanner_) + 26.f;
+            const float sx = std::round(640.f - sw * 0.5f);
+            const float sy = 554.f;
+            renderer.neoPanel({sx, sy, sw, 24.f}, {10, 22, 28, 235}, sCol, 6.f, 1.5f);
+            renderer.text(font, salvoBanner_, 640.f, sy + 3.f, 1.f, sCol, true);
+        }
+        if (neoUi_ && focusVisible_ && hasFocusItem_ && !focusInspector_.empty()) {
+            const SDL_Color acc = activeZone_ == NavZone::EnemyShip ? SDL_Color{255, 205, 84, 235}
+                                  : activeZone_ == NavZone::PowerRail
+                                      ? SDL_Color{112, 236, 224, 235}
+                                      : SDL_Color{215, 232, 224, 210};
+            const float iw = std::min(820.f, renderer.measure(font, focusInspector_) + 26.f);
+            const float ix = std::round(640.f - iw * 0.5f);
+            renderer.neoPanel({ix, ribbonY, iw, 24.f}, {8, 18, 24, 228}, acc, 6.f, 1.5f);
+            renderer.text(font, focusInspector_, 640.f, ribbonY + 3.f, 1.f, ivory, true);
+        }
+    }
+    // Hold-L command strip (cross-hand: left hand holds L, right hand taps face buttons + D-pad).
     if (flight_ && !classicMode_ && lStripVisible_ && !help_) {
         const std::array<std::pair<PadButton, const char*>, 4> entries{
             {{PadButton::North, "Upgrades"},
@@ -1628,8 +1827,7 @@ void Controller::drawOverlay(Renderer& renderer) const {
         const float h = 28;
         const float bx = std::round(640 - total / 2);
         const float by = 78;
-        renderer.fill({bx, by, total, h}, {10, 24, 28, 232});
-        frame(renderer, {bx, by, total, h}, 2, {112, 236, 224, 210});
+        renderer.neoPanel({bx, by, total, h}, {8, 20, 26, 238}, {112, 236, 224, 220}, 7.f, 1.5f);
         float cx = bx + 10;
         const float mid = by + h / 2;
         for (std::size_t i = 0; i < entries.size(); ++i) {
@@ -1638,24 +1836,33 @@ void Controller::drawOverlay(Renderer& renderer) const {
             renderer.text(font, entries[i].second, cx, mid - float(font.height) / 2 - 1, 1, ivory);
             cx += widths[i] + 18;
         }
+        const std::string sub = "D-pad: Up Medbay  |  Right Evade+  |  Down Repair  |  Left Salvo";
+        const float sw = renderer.measure(font, sub) + 20.f;
+        const float sx = std::round(640.f - sw * 0.5f);
+        renderer.neoPanel({sx, by + h + 4.f, sw, 22.f}, {8, 18, 24, 220}, {112, 236, 224, 130}, 5.f, 1.f);
+        renderer.text(font, sub, 640.f, by + h + 6.f, 1.f, {175, 225, 220, 235}, true);
     }
-    // Hold-R 8-way Ability Radial Wheel (cross-hand: right hand holds R, left hand aims stick/D-pad).
+    // First-Party OLED Hold-R 8-way Ability Radial Wheel with real system icons & badges.
     if (flight_ && !classicMode_ && radialOpen_ && !radialItems_.empty() && !help_) {
         constexpr float pi = 3.14159265358979323846f;
+        const float bloom = 0.86f + 0.14f * (1.f - (1.f - radialAnim_) * (1.f - radialAnim_));
         const float cx = 640.f;
-        const float cy = 345.f;
-        const float outerR = 132.f;
-        const float innerR = 38.f;
+        const float cy = 344.f;
+        const float outerR = 152.f * bloom;
+        const float innerR = 46.f * bloom;
         const int n = int(radialItems_.size());
         const float slice = (2.f * pi) / float(n);
-        disc(renderer, cx, cy, outerR + 4, {10, 22, 26, 225});
+        // Soft dark OLED backdrop dim so the wheel pops with crisp contrast.
+        renderer.fill({0, 0, 1280, 720}, {0, 4, 8, Uint8(135 * radialAnim_)});
+        disc(renderer, cx, cy, outerR + 5.f, {112, 236, 224, 130});
+        disc(renderer, cx, cy, outerR + 3.f, {8, 18, 24, 242});
         // Highlighted wedge.
         if (radialIndex_ >= 0 && radialIndex_ < n) {
             const float a0 = -pi * 0.5f + slice * (float(radialIndex_) - 0.5f);
             const float a1 = a0 + slice;
             const bool en = radialItems_[std::size_t(radialIndex_)].enabled;
-            const SDL_Color fillCol = en ? SDL_Color{255, 220, 96, 95}
-                                         : SDL_Color{140, 140, 140, 55};
+            const SDL_Color fillCol = en ? SDL_Color{255, 215, 84, 92}
+                                         : SDL_Color{140, 140, 140, 50};
             std::vector<SDL_FPoint> wedge;
             wedge.reserve(10);
             wedge.push_back({cx, cy});
@@ -1665,6 +1872,16 @@ void Controller::drawOverlay(Renderer& renderer) const {
                 wedge.push_back({cx + std::cos(a) * outerR, cy + std::sin(a) * outerR});
             }
             renderer.polygon(wedge, fillCol);
+            // Outer accent arc on selected wedge.
+            for (int s = 0; s < steps; ++s) {
+                const float pa = a0 + (a1 - a0) * (float(s) / float(steps));
+                const float pb = a0 + (a1 - a0) * (float(s + 1) / float(steps));
+                bar(renderer,
+                    {cx + std::cos(pa) * (outerR + 2.f), cy + std::sin(pa) * (outerR + 2.f)},
+                    {cx + std::cos(pb) * (outerR + 2.f), cy + std::sin(pb) * (outerR + 2.f)},
+                    3.f,
+                    en ? yellow : SDL_Color{150, 150, 150, 180});
+            }
         }
         // Spoke dividers.
         for (int i = 0; i < n; ++i) {
@@ -1673,35 +1890,60 @@ void Controller::drawOverlay(Renderer& renderer) const {
                 {cx + std::cos(a) * innerR, cy + std::sin(a) * innerR},
                 {cx + std::cos(a) * outerR, cy + std::sin(a) * outerR},
                 1.5f,
-                {120, 170, 165, 110});
+                {112, 236, 224, 95});
         }
-        disc(renderer, cx, cy, innerR, {16, 36, 40, 240});
+        disc(renderer, cx, cy, innerR + 1.5f, {112, 236, 224, 175});
+        disc(renderer, cx, cy, innerR, {12, 28, 34, 248});
         const char* centerText =
             (radialIndex_ >= 0 && radialIndex_ < n)
                 ? radialItems_[std::size_t(radialIndex_)].label.c_str()
-                : "ABILITIES";
-        renderer.text(font, centerText, cx, cy - float(font.height) / 2 - 1, 1.f, yellow, true);
-        // Segment labels.
-        const float labelR = (innerR + outerR) * 0.54f;
+                : "TACTICAL";
+        renderer.text(font, centerText, cx, cy - float(font.height) / 2 - 5, 1.f, yellow, true);
+        if (radialIndex_ >= 0 && radialIndex_ < n &&
+            !radialItems_[std::size_t(radialIndex_)].badge.empty()) {
+            const auto& b = radialItems_[std::size_t(radialIndex_)].badge;
+            renderer.text(font, b, cx, cy + 7.f, 1.f, {112, 236, 224, 240}, true);
+        }
+        // Wedge icons, compact 1-word labels, and status badges.
+        const float itemR = (innerR + outerR) * 0.53f;
         for (int i = 0; i < n; ++i) {
             const auto& entry = radialItems_[std::size_t(i)];
             const float a = -pi * 0.5f + slice * float(i);
-            const float lx = cx + std::cos(a) * labelR;
-            const float ly = cy + std::sin(a) * labelR;
+            const float lx = std::round(cx + std::cos(a) * itemR);
+            const float ly = std::round(cy + std::sin(a) * itemR);
             const bool sel = i == radialIndex_;
-            const SDL_Color col = !entry.enabled ? SDL_Color{130, 145, 142, 180}
+            const SDL_Color col = !entry.enabled ? SDL_Color{120, 138, 136, 175}
                                   : sel          ? yellow
-                                  : entry.active ? SDL_Color{120, 245, 185, 255}
+                                  : entry.active ? SDL_Color{110, 245, 185, 255}
                                                  : ivory;
-            renderer.text(font, entry.label, lx, ly - float(font.height) / 2 - 1, 1.f, col, true);
+            if (!entry.iconPath.empty()) {
+                auto& icon = renderer.image(entry.iconPath);
+                const float iw = 26.f;
+                const float ih = 26.f;
+                const SDL_Color icCol = !entry.enabled ? SDL_Color{125, 140, 140, 165}
+                                        : sel          ? yellow
+                                        : entry.active ? SDL_Color{110, 245, 185, 255}
+                                                       : SDL_Color{225, 242, 236, 240};
+                renderer.sprite(icon, {lx - iw * 0.5f, ly - 24.f, iw, ih},
+                                {0, 0, float(icon.w), float(icon.h)}, 0.f, icCol);
+            }
+            renderer.text(font, entry.label, lx, ly + 1.f, 1.f, col, true);
+            if (!entry.badge.empty()) {
+                const SDL_Color bCol = entry.active       ? SDL_Color{110, 245, 185, 255}
+                                       : !entry.enabled   ? SDL_Color{195, 100, 95, 210}
+                                       : entry.badge == "RDY" || entry.badge == "ON"
+                                           ? SDL_Color{112, 236, 224, 240}
+                                           : SDL_Color{175, 195, 192, 215};
+                auto& sfont = renderer.font("fonts/JustinFont8.font");
+                renderer.text(sfont, entry.badge, lx, ly + 17.f, 1.f, bCol, true);
+            }
         }
         // Footer hint for R + D-pad drones & autofire.
-        const std::string foot = "D-pad: Drones 1-3 / Autofire   Release R to trigger";
-        const float fw = renderer.measure(font, foot, 1.f) + 20;
+        const std::string foot = "D-pad: Drones 1-3 / Autofire   |   Release R to activate";
+        const float fw = renderer.measure(font, foot, 1.f) + 24;
         const float fx = std::round(cx - fw / 2);
-        const float fy = cy + outerR + 12;
-        renderer.fill({fx, fy, fw, 24}, {10, 24, 28, 225});
-        frame(renderer, {fx, fy, fw, 24}, 1, {235, 245, 229, 95});
+        const float fy = cy + outerR + 14;
+        renderer.neoPanel({fx, fy, fw, 24}, {8, 20, 26, 235}, {112, 236, 224, 150}, 6.f, 1.f);
         renderer.text(font, foot, cx, fy + 3, 1.f, ivory, true);
     }
     if (!prompts_.empty() && !help_ && promptPlace_ != NavScreen::Prompts::Hidden &&
