@@ -692,16 +692,49 @@ std::vector<PadAction> Controller::update(const PadInput& input,
     } else {
         lHeld_ = -1;
         lAllFired_ = false;
-        if (pressed(PadButton::L) && !select && !screen.tabPrevious.empty()) {
-            actions.push_back(
-                PadAction::named(PadAction::Type::Semantic, screen.tabPrevious, "click"));
+        const auto cycleBy = [&](int delta) {
+            if (screen.cycleFocusIds.empty()) {
+                return;
+            }
+            int pos = -1;
+            for (std::size_t i = 0; i < screen.cycleFocusIds.size(); ++i) {
+                if (screen.cycleFocusIds[i] == focus_) {
+                    pos = int(i);
+                    break;
+                }
+            }
+            const int n = int(screen.cycleFocusIds.size());
+            const int next = pos < 0 ? (delta > 0 ? 0 : n - 1) : (pos + delta + n) % n;
+            jumpFocus(screen.cycleFocusIds[std::size_t(next)]);
+        };
+        if (pressed(PadButton::L) && !select) {
+            if (!screen.cycleFocusIds.empty()) {
+                cycleBy(-1);
+            } else if (!screen.tabPrevious.empty()) {
+                actions.push_back(
+                    PadAction::named(PadAction::Type::Semantic, screen.tabPrevious, "click"));
+            }
         }
-        if (pressed(PadButton::R) && !select && !screen.tabNext.empty()) {
-            actions.push_back(PadAction::named(PadAction::Type::Semantic, screen.tabNext, "click"));
+        if (pressed(PadButton::R) && !select) {
+            if (!screen.cycleFocusIds.empty()) {
+                cycleBy(1);
+            } else if (!screen.tabNext.empty()) {
+                actions.push_back(
+                    PadAction::named(PadAction::Type::Semantic, screen.tabNext, "click"));
+            }
+        }
+        if (pressed(PadButton::North) && !select && !screen.northTarget.empty()) {
+            actions.push_back(
+                PadAction::named(PadAction::Type::Semantic, screen.northTarget, "click"));
         }
         if (pressed(PadButton::West) && !select && item && item->has(NavItem::Secondary)) {
-            const auto point = item->centre();
-            actions.push_back(PadAction::at(PadAction::Type::RightClick, point.x, point.y));
+            if (!item->secondaryTarget.empty()) {
+                actions.push_back(
+                    PadAction::named(PadAction::Type::Semantic, item->secondaryTarget, "click"));
+            } else {
+                const auto point = item->centre();
+                actions.push_back(PadAction::at(PadAction::Type::RightClick, point.x, point.y));
+            }
         }
     }
     if (select && !chorded_ && (input.held(PadButton::L) || input.held(PadButton::R) ||
@@ -716,6 +749,12 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         }
     }
     previous_ = input;
+    const int finalFocus = focusVisible_ ? find(screen, focus_) : -1;
+    hasFocusItem_ = finalFocus >= 0;
+    focusDim_ = finalFocus >= 0 && screen.items[std::size_t(finalFocus)].has(NavItem::DimFocus);
+    if (finalFocus >= 0) {
+        focusRect_ = screen.items[std::size_t(finalFocus)].rect;
+    }
     buildPrompts(screen);
     return actions;
 }
@@ -749,6 +788,10 @@ void Controller::buildPrompts(const NavScreen& screen) {
         prompts_.push_back({PadButton::West,
                             *item->secondaryLabel ? item->secondaryLabel : "Undo"});
     }
+    if (!screen.northTarget.empty() && !screen.flight) {
+        prompts_.push_back(
+            {PadButton::North, screen.northLabel.empty() ? "Action" : screen.northLabel});
+    }
     if (screen.flight) {
         if (item && *item->secondaryLabel) {
             prompts_.push_back({PadButton::Cancel, item->secondaryLabel});
@@ -756,7 +799,8 @@ void Controller::buildPrompts(const NavScreen& screen) {
         prompts_.push_back({PadButton::Select, "Help"});
         return;
     }
-    if (!screen.tabNext.empty() || !screen.tabPrevious.empty()) {
+    if (!screen.tabNext.empty() || !screen.tabPrevious.empty() ||
+        screen.cycleFocusIds.size() > 1) {
         prompts_.push_back(
             {PadButton::L, screen.tabLabel.empty() ? "Tab" : screen.tabLabel, PadButton::R});
     }
@@ -859,15 +903,21 @@ void Controller::draw(Renderer& renderer) const {
         const float pulse = .5f + .5f * float(std::sin(time_ * 5));
         // Brackets just outside the box: an ivory stroke inside a dark
         // edge reads on the pale buttons and the dark hull alike.
-        const float pad = 5 + pulse;
+        const float pad = focusDim_ ? 4.f : (5 + pulse);
         const Rect r{focusRect_.x - pad,
                      focusRect_.y - pad,
                      focusRect_.w + pad * 2,
                      focusRect_.h + pad * 2};
         const float arm = std::clamp(std::min(r.w, r.h) / 3, 7.f, 16.f);
-        frame(renderer, r, 1, {235, 245, 229, Uint8(60 + 60 * pulse)});
-        corners(renderer, {r.x - 2, r.y - 2, r.w + 4, r.h + 4}, arm + 4, 7, shadow);
-        corners(renderer, r, arm, 3, carrying_ ? yellow : ivory);
+        if (focusDim_) {
+            frame(renderer, r, 1, {160, 178, 174, 90});
+            corners(renderer, {r.x - 1, r.y - 1, r.w + 2, r.h + 2}, arm + 2, 4, {12, 26, 28, 150});
+            corners(renderer, r, arm, 2, {170, 188, 184, 185});
+        } else {
+            frame(renderer, r, 1, {235, 245, 229, Uint8(60 + 60 * pulse)});
+            corners(renderer, {r.x - 2, r.y - 2, r.w + 4, r.h + 4}, arm + 4, 7, shadow);
+            corners(renderer, r, arm, 3, carrying_ ? yellow : ivory);
+        }
     }
     auto& font = renderer.font("fonts/JustinFont12Bold.font");
     if (!prompts_.empty() && !help_ && promptPlace_ != NavScreen::Prompts::Hidden) {

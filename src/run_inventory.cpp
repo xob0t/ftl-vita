@@ -1046,18 +1046,90 @@ void Run::eraseInventorySlot(const std::string& kind, int denseIndex) {
 } // namespace ftl
 
 namespace ftl {
+bool Run::padQuickSell(const std::string& spec) {
+    if (!docked() || panel_ != "store" || !storeSelling_ || pendingStoreOffer_ >= 0) {
+        return false;
+    }
+    if (spec == "overflow" || spec == "overflow_aug") {
+        auto& overflow = spec == "overflow_aug" ? overflowAugment_ : overflowEquipment_;
+        if (overflow.empty()) {
+            return false;
+        }
+        const auto previous = resourceAmounts();
+        scrap_ += catalog_.equipment(overflow).cost / 2;
+        audio_.sound("buy");
+        overflow.clear();
+        if (spec == "overflow") {
+            retireCrewDrone(overflowFactory_.drone);
+            overflowFactory_ = {};
+        }
+        noteResourceChanges(previous);
+        return true;
+    }
+    const auto split = spec.find(':');
+    if (split == std::string::npos) {
+        return false;
+    }
+    const std::string kind = spec.substr(0, split);
+    const int slot = std::stoi(spec.substr(split + 1));
+    const int dense =
+        (kind == "weapon" || kind == "drone") ? logicalArmamentIndex(kind, slot) : slot;
+    if (dense < 0) {
+        return false;
+    }
+    return storeAction("sell:" + kind + ":" + std::to_string(dense), "click");
+}
+
+bool Run::padQuickMove(const std::string& spec) {
+    if (!docked() || (panel_ != "equipment" && !(panel_ == "store" && storeSelling_)) ||
+        pendingStoreOffer_ >= 0) {
+        return false;
+    }
+    const auto split = spec.find(':');
+    if (split == std::string::npos) {
+        return false;
+    }
+    const std::string kind = spec.substr(0, split);
+    const int slot = std::stoi(spec.substr(split + 1));
+    if (kind == "weapon" || kind == "drone") {
+        const int dense = logicalArmamentIndex(kind, slot);
+        if (dense < 0) {
+            return false;
+        }
+        return inventoryMove(kind, dense, false);
+    }
+    if (kind == "cargo") {
+        if (slot < 0 || slot >= static_cast<int>(cargo_.size())) {
+            return false;
+        }
+        if (inventoryMove({}, slot, true)) {
+            return true;
+        }
+        const auto& itemKind = catalog_.equipment(cargo_[std::size_t(slot)]).kind;
+        if (itemKind == "weapon" && system(3) && !ship_.weapons.empty()) {
+            return inventorySwap(slot, "weapon", static_cast<int>(ship_.weapons.size()) - 1);
+        }
+        if (itemKind == "drone" && system(4) && !ship_.drones.empty()) {
+            return inventorySwap(slot, "drone", static_cast<int>(ship_.drones.size()) - 1);
+        }
+    }
+    return false;
+}
+
 void Run::inventoryNavigation(NavScreen& screen) const {
     // Equipment slots as inventoryPointerDown and inventoryPointerUp test
     // them: filled slots pick up, every slot takes a drop.
     const float offset =
         (panel_ == "store" ? std::max(283.f, managementPanelX()) : managementPanelX()) - 334;
-    const auto add = [&](std::string id, Rect rect, bool filled) {
+    const bool selling = panel_ == "store" && storeSelling_;
+    const auto add = [&](std::string id, Rect rect, bool filled) -> NavItem& {
         NavItem value;
         value.id = std::move(id);
         value.rect = rect;
         value.flags = NavItem::DropTarget | (filled ? NavItem::Draggable : NavItem::NoConfirm);
         value.label = "Pick up";
         screen.items.push_back(std::move(value));
+        return screen.items.back();
     };
     for (const auto& kind : {"weapon", "drone", "augment", "cargo"}) {
         const std::string_view name = kind;
@@ -1085,16 +1157,56 @@ void Run::inventoryNavigation(NavScreen& screen) const {
                 name == "weapon" || name == "drone" ? logicalArmamentIndex(kind, i) : i;
             const bool filled = dense >= 0 && dense < static_cast<int>(items.size()) &&
                                 !items[static_cast<std::size_t>(dense)].empty();
-            add("slot:" + std::string(kind) + ":" + std::to_string(i),
+            const std::string spec = std::string(kind) + ":" + std::to_string(i);
+            auto& item = add(
+                "slot:" + spec,
                 {sx, sy, name == "augment" ? 250.f : 109.f, name == "augment" ? 55.f : 76.f},
                 filled);
+            if (filled) {
+                if (selling) {
+                    item.flags |= NavItem::Secondary;
+                    item.secondaryTarget = "pad_quick_sell:" + spec;
+                    item.secondaryLabel = "Quick sell";
+                } else if (name == "weapon" || name == "drone") {
+                    if (cargo_.size() < 4) {
+                        item.flags |= NavItem::Secondary;
+                        item.secondaryTarget = "pad_quick_move:" + spec;
+                        item.secondaryLabel = "To cargo";
+                    }
+                } else if (name == "cargo") {
+                    const auto& eqKind =
+                        catalog_.equipment(items[static_cast<std::size_t>(dense)]).kind;
+                    const bool canWeapon = eqKind == "weapon" && system(3) && ship_.weaponSlots > 0;
+                    const bool canDrone = eqKind == "drone" && system(4) && ship_.droneSlots > 0;
+                    const bool canAug = eqKind == "aug" && ship_.augments.size() < 3;
+                    if (canWeapon || canDrone || canAug) {
+                        const bool hasSpace =
+                            (canWeapon && ship_.weapons.size() < std::size_t(ship_.weaponSlots)) ||
+                            (canDrone && ship_.drones.size() < std::size_t(ship_.droneSlots)) ||
+                            canAug;
+                        item.flags |= NavItem::Secondary;
+                        item.secondaryTarget = "pad_quick_move:" + spec;
+                        item.secondaryLabel = hasSpace ? "Equip" : "Swap";
+                    }
+                }
+            }
         }
     }
     if (!overflowEquipment_.empty()) {
-        add("slot:overflow", inventoryOverflowRect(false), true);
+        auto& item = add("slot:overflow", inventoryOverflowRect(false), true);
+        if (selling) {
+            item.flags |= NavItem::Secondary;
+            item.secondaryTarget = "pad_quick_sell:overflow";
+            item.secondaryLabel = "Quick sell";
+        }
     }
     if (!overflowAugment_.empty()) {
-        add("slot:overflow_aug", inventoryOverflowRect(true), true);
+        auto& item = add("slot:overflow_aug", inventoryOverflowRect(true), true);
+        if (selling) {
+            item.flags |= NavItem::Secondary;
+            item.secondaryTarget = "pad_quick_sell:overflow_aug";
+            item.secondaryLabel = "Quick sell";
+        }
     }
 }
 } // namespace ftl

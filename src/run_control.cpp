@@ -3093,6 +3093,14 @@ void Run::semantic(const std::string& target, const std::string& action) {
         devUiAction(target.substr(4));
         return;
     }
+    if (target.starts_with("pad_quick_sell:") && action == "click") {
+        padQuickSell(target.substr(15));
+        return;
+    }
+    if (target.starts_with("pad_quick_move:") && action == "click") {
+        padQuickMove(target.substr(15));
+        return;
+    }
     if (voyageAction(target, action) || advancedAction(target, action)) {
         return;
     }

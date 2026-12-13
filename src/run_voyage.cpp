@@ -3449,6 +3449,8 @@ void Run::voyageNavigation(NavScreen& screen) const {
                 add("upgrade:reactor", {paneX + 305, 412, 272, 113}, NavItem::Secondary);
             reactor.label = "Upgrade";
             reactor.secondaryLabel = "Undo";
+            screen.northTarget = "upgrade:reactor";
+            screen.northLabel = "+1 Reactor";
             return;
         }
         if (panel_ == "crew") {
@@ -3471,6 +3473,12 @@ void Run::voyageNavigation(NavScreen& screen) const {
         }
         inventoryNavigation(screen);
         screen.initial = "panel:equipment";
+        for (const auto& entry : screen.items) {
+            if (entry.id.starts_with("slot:") && entry.has(NavItem::Draggable)) {
+                screen.initial = entry.id;
+                break;
+            }
+        }
         return;
     }
     // Text lists ("abilities"): rows, paging and close, as voyageClick.

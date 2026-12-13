@@ -282,32 +282,61 @@ NavScreen Run::navigation() const {
         }
         const auto& beacons = graph_.beacons();
         const auto& neighbors = beacons.at(graph_.current()).neighbors;
+        std::vector<int> reachableBeacons;
         for (std::size_t index = 0; index < beacons.size(); ++index) {
             const auto& beacon = beacons[index];
-            const bool reachable =
+            const bool connected =
                 int(index) != graph_.current() &&
-                (fuel_ == 0 || std::ranges::find(neighbors, int(index)) != neighbors.end());
+                std::ranges::find(neighbors, int(index)) != neighbors.end();
+            const bool reachable =
+                int(index) != graph_.current() && (fuel_ == 0 || connected);
+            const std::uint16_t flags =
+                reachable ? 0 : (NavItem::NoConfirm | NavItem::DimFocus);
             auto& value = add(screen,
                               "beacon:" + std::to_string(index),
                               {385.f + beacon.x - 10, 123.f + beacon.y - 10, 20, 20},
-                              reachable ? 0 : NavItem::NoConfirm);
-            value.label = "Jump";
+                              flags);
+            value.label = reachable ? "Jump" : "";
+            if (fuel_ > 0 && connected) {
+                reachableBeacons.push_back(int(index));
+            }
         }
+        std::ranges::sort(reachableBeacons, [&](int a, int b) {
+            if (beacons[std::size_t(a)].x != beacons[std::size_t(b)].x) {
+                return beacons[std::size_t(a)].x < beacons[std::size_t(b)].x;
+            }
+            return beacons[std::size_t(a)].y < beacons[std::size_t(b)].y;
+        });
         if (canWaitAtBeacon()) {
-            add(screen, "map:wait", {730, 624, 100, 30});
+            add(screen, "map:wait", {730, 624, 100, 30}).label = "Wait";
         }
         if (fuel_ == 0) {
-            add(screen, "map:distress", {956, 624, 116, 30});
+            add(screen, "map:distress", {956, 624, 116, 30}).label = "Distress";
         }
         if (fuel_ > 0 && beacons[graph_.current()].exit && sector_ < 8) {
-            add(screen, "map:next_sector", nextSectorButtonRect());
+            add(screen, "map:next_sector", nextSectorButtonRect()).label = "Next sector";
+            screen.cycleFocusIds.push_back("map:next_sector");
+        }
+        for (int id : reachableBeacons) {
+            screen.cycleFocusIds.push_back("beacon:" + std::to_string(id));
+        }
+        if (fuel_ == 0) {
+            if (canWaitAtBeacon()) {
+                screen.cycleFocusIds.push_back("map:wait");
+            }
+            screen.cycleFocusIds.push_back("map:distress");
+        }
+        if (screen.cycleFocusIds.size() > 1) {
+            screen.tabLabel = "Reachable";
         }
         if (!tutorialOwned_) {
             add(screen, "map:cancel", {932, 619, 130, 36});
             screen.back = {NavBack::Kind::Key, "Escape"};
             screen.backLabel = "Close map";
         }
-        screen.initial = "beacon:" + std::to_string(graph_.current());
+        screen.initial = !screen.cycleFocusIds.empty()
+                             ? screen.cycleFocusIds.front()
+                             : "beacon:" + std::to_string(graph_.current());
         screen.noRestore = true;
         screen.confirmDelay = .25;
         screen.prompts = NavScreen::Prompts::TopRight;

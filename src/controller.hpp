@@ -223,6 +223,7 @@ private:
     NavScreen::Prompts promptPlace_ = NavScreen::Prompts::BottomRight;
     bool flight_ = false;
     bool hasFocusItem_ = false;
+    bool focusDim_ = false;
     bool passive_ = false;
     bool pointerOnly_ = false;
 

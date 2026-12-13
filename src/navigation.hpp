@@ -24,6 +24,8 @@ struct NavItem {
         // Flight HUD: Circle right-clicks the focused item (move crew, power
         // down, disarm).
         RightClick = 16,
+        // Muted inspection focus (e.g. unreachable beacons on the star map).
+        DimFocus = 32,
     };
 
     std::string id;
@@ -43,6 +45,9 @@ struct NavItem {
     // Optional semantic target invoked by Cross instead of a raw pointer
     // click/drag ("click" normally, "shift" when Select/Shift is held).
     std::string confirmTarget;
+    // Optional semantic target invoked by Square when Secondary is set
+    // (instead of a right-click at the item's centre).
+    std::string secondaryTarget;
     // Optional item ID to focus after confirming when Shift is not held.
     std::string focusAfterConfirm;
 
@@ -84,6 +89,11 @@ struct NavScreen {
     std::string tabPrevious;
     std::string tabNext;
     std::string tabLabel;
+    // Ordered focus IDs cycled directly by L and R (e.g. reachable beacons).
+    std::vector<std::string> cycleFocusIds;
+    // Optional Triangle action in menus (e.g. +1 Reactor in Upgrades).
+    std::string northTarget;
+    std::string northLabel;
     // Flight HUD: focus target (room or enemy room) for the next crew cycle.
     std::string nextCrewFocus;
     // The combat HUD: D-pad fires weapon shortcuts, face buttons and

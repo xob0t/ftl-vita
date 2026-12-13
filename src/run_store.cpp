@@ -1527,6 +1527,12 @@ void Run::storeNavigation(NavScreen& screen) const {
             NavItem::DropTarget | NavItem::NoConfirm);
         add("store:close", shifted({911 - closeWidth, 555, closeWidth, 32}));
         screen.initial = "store:sell";
+        for (const auto& entry : screen.items) {
+            if (entry.id.starts_with("slot:") && entry.has(NavItem::Draggable)) {
+                screen.initial = entry.id;
+                break;
+            }
+        }
         return;
     }
     screen.key = "run:store:buy:" + std::to_string(panelPage_);

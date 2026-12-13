@@ -504,7 +504,7 @@ def test_map_pause_and_help(game):
     current = game.state()["map"]["current"] if "current" in game.state()["map"] else None
     check(game.focus().startswith("beacon:"), game.focus())
     if current is not None:
-        check(game.focus() == f"beacon:{current}", f"map focus {game.focus()}")
+        check(game.focus() != f"beacon:{current}", f"map focused current beacon {game.focus()}")
     game.audit("map")
     game.tap("right")
     game.tap("circle", settle=2)
@@ -846,6 +846,78 @@ def test_crew_multi_room_and_boarding(game):
     check(sel == ["BoardB"], f"BoardB did not move into {other_enemy}; room Cross picked {sel}")
 
 
+def test_map_reachable_and_quick_menu_actions(game):
+    start_run(game)
+    charge_ftl(game)
+    game.cmd("dev", op="resources", set={"scrap": 500})
+    game.wait(0.2)
+    # Star Map: starts on a reachable beacon and L/R cycle only reachable beacons.
+    game.tap("square", settle=2)
+    check(game.state()["map_open"], "square did not open map")
+    current = game.state()["map"]["current"]
+    nav = game.navigation()
+    reachable = {
+        i["id"] for i in nav["items"]
+        if i["id"].startswith("beacon:") and "no_confirm" not in i["flags"]
+    }
+    check(reachable, "no reachable beacons on star map")
+    first = game.focus()
+    check(first in reachable and first != f"beacon:{current}",
+          f"initial map focus {first} not in reachable {reachable}")
+    visited = {first}
+    for _ in range(len(reachable)):
+        game.tap("r", settle=1)
+        f = game.focus()
+        check(f in reachable, f"R landed on unreachable {f}")
+        visited.add(f)
+    check(visited == reachable, f"R did not visit all reachable beacons: {visited} vs {reachable}")
+    game.tap("l", settle=1)
+    check(game.focus() in reachable, f"L landed on unreachable {game.focus()}")
+    game.tap("circle", settle=2)
+    check(not game.state()["map_open"], "circle did not close map")
+    # Upgrades: Triangle buys +1 Reactor directly from anywhere in the panel.
+    game.tap("r", settle=2)
+    game.wait(0.2)
+    check(panel(game) == "upgrades", panel(game))
+    check("+1 Reactor" in game.controller()["prompts"], game.controller()["prompts"])
+    scrap_before = game.state()["scrap"]
+    game.tap("triangle", settle=2)
+    st = game.state()
+    check(st["scrap"] < scrap_before and any(e[0] == -1 for e in st["voyage"]["upgrade_cart"]),
+          f"Triangle did not queue +1 reactor: cart={st['voyage']['upgrade_cart']}")
+    # Equipment: starts on first filled slot; Square quick-moves to cargo and back.
+    game.tap("r", settle=2)
+    game.tap("r", settle=2)
+    game.wait(0.2)
+    check(panel(game) == "equipment", panel(game))
+    check(game.focus() == "slot:weapon:0", f"equipment initial focus {game.focus()}")
+    check("To cargo" in game.controller()["prompts"], game.controller()["prompts"])
+    weapons_before = list(game.state()["equipped_weapons"])
+    game.tap("square", settle=2)
+    check(len(game.state()["equipped_weapons"]) == len(weapons_before) - 1,
+          "Square did not quick-move weapon to cargo")
+    check(len(game.state()["voyage"]["cargo"]) == 1, "cargo empty after quick-move")
+    game.go("slot:cargo:0")
+    check("Equip" in game.controller()["prompts"], game.controller()["prompts"])
+    game.tap("square", settle=2)
+    check(len(game.state()["equipped_weapons"]) == len(weapons_before),
+          "Square did not quick-equip weapon from cargo")
+    game.tap("circle", settle=2)
+    # Store Sell: starts on first filled slot; Square quick-sells.
+    game.cmd("dev", op="store")
+    game.wait(0.2)
+    game.tap("r", settle=2)
+    game.wait(0.2)
+    check(game.screen() == "run:store:sell", game.screen())
+    check(game.focus() == "slot:weapon:0", f"store sell initial focus {game.focus()}")
+    check("Quick sell" in game.controller()["prompts"], game.controller()["prompts"])
+    scrap_before = game.state()["scrap"]
+    game.tap("square", settle=2)
+    check(game.state()["scrap"] > scrap_before, "Square did not quick-sell weapon")
+    check(len(game.state()["equipped_weapons"]) == len(weapons_before) - 1,
+          "weapon still equipped after quick-sell")
+
+
 def test_options_inside_a_run(game):
     start_run(game)
     game.tap("start", settle=2)
@@ -881,6 +953,7 @@ FIXTURES = {
     "options_inside_a_run": "hangar",
     "crew_multi_room_and_boarding": "hangar",
     "map_jump": "hangar",
+    "map_reachable_and_quick_menu_actions": "hangar",
 }
 
 

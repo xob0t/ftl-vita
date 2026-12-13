@@ -886,6 +886,8 @@ class Run {
     void detachInventoryWeapon(int index);
     void detachInventoryDrone(int index);
     bool inventorySwap(int cargoIndex, const std::string& kind, int index);
+    bool padQuickSell(const std::string& spec);
+    bool padQuickMove(const std::string& spec);
     std::vector<VoyageButton> storeButtons(bool renderStock = false) const;
     bool storeAction(const std::string& target, const std::string& action);
     void storeRender();
