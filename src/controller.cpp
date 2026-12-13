@@ -1680,7 +1680,7 @@ void Controller::drawOverlay(Renderer& renderer) const {
             (radialIndex_ >= 0 && radialIndex_ < n)
                 ? radialItems_[std::size_t(radialIndex_)].label.c_str()
                 : "ABILITIES";
-        renderer.text(font, centerText, cx, cy - float(font.height) / 2 - 1, 0.85f, yellow, true);
+        renderer.text(font, centerText, cx, cy - float(font.height) / 2 - 1, 1.f, yellow, true);
         // Segment labels.
         const float labelR = (innerR + outerR) * 0.54f;
         for (int i = 0; i < n; ++i) {
@@ -1693,16 +1693,16 @@ void Controller::drawOverlay(Renderer& renderer) const {
                                   : sel          ? yellow
                                   : entry.active ? SDL_Color{120, 245, 185, 255}
                                                  : ivory;
-            renderer.text(font, entry.label, lx, ly - float(font.height) / 2 - 1, 0.9f, col, true);
+            renderer.text(font, entry.label, lx, ly - float(font.height) / 2 - 1, 1.f, col, true);
         }
         // Footer hint for R + D-pad drones & autofire.
         const std::string foot = "D-pad: Drones 1-3 / Autofire   Release R to trigger";
-        const float fw = renderer.measure(font, foot, 0.9f) + 20;
+        const float fw = renderer.measure(font, foot, 1.f) + 20;
         const float fx = std::round(cx - fw / 2);
         const float fy = cy + outerR + 12;
-        renderer.fill({fx, fy, fw, 22}, {10, 24, 28, 225});
-        frame(renderer, {fx, fy, fw, 22}, 1, {235, 245, 229, 95});
-        renderer.text(font, foot, cx, fy + 3, 0.9f, ivory, true);
+        renderer.fill({fx, fy, fw, 24}, {10, 24, 28, 225});
+        frame(renderer, {fx, fy, fw, 24}, 1, {235, 245, 229, 95});
+        renderer.text(font, foot, cx, fy + 3, 1.f, ivory, true);
     }
     if (!prompts_.empty() && !help_ && promptPlace_ != NavScreen::Prompts::Hidden &&
         promptStyle_ != 2) {
@@ -1793,16 +1793,16 @@ void Controller::drawOverlay(Renderer& renderer) const {
     renderer.fill(body, {16, 36, 42, 235});
     frame(renderer, body, 2, {180, 210, 205, 190});
     // L and R shoulder caps.
-    renderer.fill({505, 142, 62, 10}, cyan);
-    renderer.fill({713, 142, 62, 10}, cyan);
-    renderer.text(font, "L", 536, 139, 0.85f, teal, true);
-    renderer.text(font, "R", 744, 139, 0.85f, teal, true);
+    renderer.fill({505, 134, 62, 18}, cyan);
+    renderer.fill({713, 134, 62, 18}, cyan);
+    renderer.text(font, "L", 536, 137, 1.f, teal, true);
+    renderer.text(font, "R", 744, 137, 1.f, teal, true);
     // Screen.
     const Rect scr{554, 168, 172, 98};
     renderer.fill(scr, {8, 22, 26, 255});
     frame(renderer, scr, 1, {112, 236, 224, 160});
-    renderer.text(font, "TOUCH /", 640, 196, 0.9f, cyan, true);
-    renderer.text(font, "2-FINGER R-CLICK", 640, 218, 0.85f, muted, true);
+    renderer.text(font, "TOUCH /", 640, 194, 1.f, cyan, true);
+    renderer.text(font, "2-FINGER R-CLICK", 640, 218, 1.f, muted, true);
     // D-pad (left upper).
     renderer.fill({513, 182, 10, 28}, ivory);
     renderer.fill({504, 191, 28, 10}, ivory);
@@ -1818,10 +1818,10 @@ void Controller::drawOverlay(Renderer& renderer) const {
     disc(renderer, 756, 248, 13, {40, 72, 76, 255});
     disc(renderer, 756, 248, 9, yellow);
     // SELECT / START pills.
-    renderer.fill({578, 276, 48, 12}, ivory);
-    renderer.fill({654, 276, 48, 12}, ivory);
-    renderer.text(font, "SEL", 602, 274, 0.75f, teal, true);
-    renderer.text(font, "STA", 678, 274, 0.75f, teal, true);
+    renderer.fill({572, 274, 56, 18}, ivory);
+    renderer.fill({652, 274, 56, 18}, ivory);
+    renderer.text(font, "SEL", 600, 274, 1.f, teal, true);
+    renderer.text(font, "STA", 680, 274, 1.f, teal, true);
 
     auto section = [&](const char* title, float sx, float sy) {
         renderer.text(font, title, sx, sy, 1, cyan);

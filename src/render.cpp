@@ -673,21 +673,10 @@ void Renderer::pumpPrefetch(double milliseconds) {
 }
 
 #ifdef __vita__
-void Renderer::buildVitaNativeFont(Font& f) {
+void Renderer::buildVitaSharp2xFont(Font& f) {
     if (!f.atlas || f.atlas->pixels.empty() || f.glyphs.empty()) {
         return;
     }
-    const auto lanczos3 = [](float x) -> float {
-        const float ax = std::abs(x);
-        if (ax < 1e-6f) {
-            return 1.f;
-        }
-        if (ax >= 3.f) {
-            return 0.f;
-        }
-        const float px = std::numbers::pi_v<float> * ax;
-        return (std::sin(px) / px) * (std::sin(px / 3.f) / (px / 3.f));
-    };
     struct Cell {
         std::uint32_t cp;
         const Glyph* g;
@@ -698,13 +687,13 @@ void Renderer::buildVitaNativeFont(Font& f) {
     };
     std::vector<Cell> cells;
     cells.reserve(f.glyphs.size());
-    int maxGlyphW = 0;
+    int maxGlyphW = 1;
     for (const auto& [cp, g] : f.glyphs) {
         if (g.w <= 0 || g.h <= 0) {
             continue;
         }
-        const int nw = std::max(1, int(std::round(float(g.w) * 0.75f)));
-        const int nh = std::max(1, int(std::round(float(g.h) * 0.75f)));
+        const int nw = g.w * 2;
+        const int nh = g.h * 2;
         maxGlyphW = std::max(maxGlyphW, nw);
         cells.push_back({cp, &g, nw, nh, 0, 0});
     }
@@ -714,88 +703,66 @@ void Renderer::buildVitaNativeFont(Font& f) {
     std::sort(cells.begin(), cells.end(), [](const Cell& a, const Cell& b) {
         return a.nh != b.nh ? a.nh > b.nh : a.nw > b.nw;
     });
-    const int atlasW = maxGlyphW + 2 > 256 ? 512 : 256;
-    int penX = 1;
-    int penY = 1;
+    const int pad = 2;
+    const int atlasW = std::max(256, maxGlyphW + pad * 2);
+    int penX = pad;
+    int penY = pad;
     int rowH = 0;
     for (auto& c : cells) {
-        if (penX + c.nw + 1 > atlasW) {
-            penX = 1;
-            penY += rowH + 1;
+        if (penX + c.nw + pad > atlasW) {
+            penX = pad;
+            penY += rowH + pad;
             rowH = 0;
         }
         c.ox = penX;
         c.oy = penY;
-        penX += c.nw + 1;
+        penX += c.nw + pad;
         rowH = std::max(rowH, c.nh);
     }
-    const int atlasH = std::max(1, penY + rowH + 1);
+    const int atlasH = std::max(16, penY + rowH + pad);
     Bytes rgba(std::size_t(atlasW) * std::size_t(atlasH) * 4, 255);
     for (std::size_t i = 0; i < std::size_t(atlasW) * std::size_t(atlasH); ++i) {
         rgba[i * 4 + 3] = 0;
     }
     const auto& srcPixels = f.atlas->pixels;
     const int srcAtlasW = f.atlas->w;
-    std::vector<float> tmp;
+    f.nativeGlyphs.clear();
     for (const auto& c : cells) {
         const Glyph& g = *c.g;
-        tmp.assign(std::size_t(c.nw) * std::size_t(g.h), 0.f);
-        const float scaleX = float(g.w) / float(c.nw);
-        const float supportX = 3.f * std::max(1.f, scaleX);
-        for (int dx = 0; dx < c.nw; ++dx) {
-            const float center = (float(dx) + 0.5f) * scaleX - 0.5f;
-            const int x0 = int(std::floor(center - supportX));
-            const int x1 = int(std::ceil(center + supportX));
-            float wsum = 0.f;
-            for (int sx = x0; sx <= x1; ++sx) {
-                wsum += lanczos3((float(sx) - center) / std::max(1.f, scaleX));
-            }
-            const float invW = wsum > 1e-6f ? 1.f / wsum : 0.f;
-            for (int sy = 0; sy < g.h; ++sy) {
-                float acc = 0.f;
-                const std::size_t rowOff = std::size_t(g.y + sy) * std::size_t(srcAtlasW);
-                for (int sx = x0; sx <= x1; ++sx) {
-                    if (sx >= 0 && sx < g.w) {
-                        const float a =
-                            float(srcPixels[(rowOff + std::size_t(g.x + sx)) * 4 + 3]) / 255.f;
-                        acc += a * lanczos3((float(sx) - center) / std::max(1.f, scaleX));
-                    }
-                }
-                tmp[std::size_t(sy) * std::size_t(c.nw) + std::size_t(dx)] = acc * invW;
+        for (int sy = 0; sy < g.h; ++sy) {
+            const std::size_t srcRow = std::size_t(g.y + sy) * std::size_t(srcAtlasW);
+            const std::size_t dstRow0 = std::size_t(c.oy + sy * 2) * std::size_t(atlasW);
+            const std::size_t dstRow1 = std::size_t(c.oy + sy * 2 + 1) * std::size_t(atlasW);
+            for (int sx = 0; sx < g.w; ++sx) {
+                const unsigned char a = srcPixels[(srcRow + std::size_t(g.x + sx)) * 4 + 3];
+                const std::size_t dx = std::size_t(c.ox + sx * 2);
+                rgba[(dstRow0 + dx) * 4 + 3] = a;
+                rgba[(dstRow0 + dx + 1) * 4 + 3] = a;
+                rgba[(dstRow1 + dx) * 4 + 3] = a;
+                rgba[(dstRow1 + dx + 1) * 4 + 3] = a;
             }
         }
-        const float scaleY = float(g.h) / float(c.nh);
-        const float supportY = 3.f * std::max(1.f, scaleY);
-        for (int dy = 0; dy < c.nh; ++dy) {
-            const float center = (float(dy) + 0.5f) * scaleY - 0.5f;
-            const int y0 = int(std::floor(center - supportY));
-            const int y1 = int(std::ceil(center + supportY));
-            float wsum = 0.f;
-            for (int sy = y0; sy <= y1; ++sy) {
-                wsum += lanczos3((float(sy) - center) / std::max(1.f, scaleY));
-            }
-            const float invW = wsum > 1e-6f ? 1.f / wsum : 0.f;
-            const std::size_t dstRow = std::size_t(c.oy + dy) * std::size_t(atlasW);
-            for (int dx = 0; dx < c.nw; ++dx) {
-                float acc = 0.f;
-                for (int sy = y0; sy <= y1; ++sy) {
-                    if (sy >= 0 && sy < g.h) {
-                        acc += tmp[std::size_t(sy) * std::size_t(c.nw) + std::size_t(dx)] *
-                               lanczos3((float(sy) - center) / std::max(1.f, scaleY));
-                    }
-                }
-                float a = std::clamp(acc * invW, 0.f, 1.f);
-                // Mild alpha contrast lift keeps 1px stems crisp on the Vita screen.
-                if (a > 0.f) {
-                    a = std::pow(a, 0.80f);
-                }
-                rgba[(dstRow + std::size_t(c.ox + dx)) * 4 + 3] =
-                    static_cast<unsigned char>(std::clamp(std::round(a * 255.f), 0.f, 255.f));
-            }
-        }
-        f.nativeGlyphs.emplace(c.cp, Font::NativeGlyph{c.ox, c.oy, c.nw, c.nh});
+        f.nativeGlyphs.emplace(c.cp, Font::NativeGlyph{c.ox, c.oy, c.nw, c.nh, 0, 0, 0});
     }
     f.nativeAtlas = texture(rgba.data(), atlasW, atlasH, false);
+    f.vitaMode = Font::VitaFontMode::Sharp2x;
+}
+
+void Renderer::buildVitaNativeFont(Font& f, std::string_view name) {
+    int ftPx = 0;
+    if (name == "fonts/JustinFont8.font" || name == "fonts/c&c.font") {
+        ftPx = 9;
+    } else if (name == "fonts/JustinFont10.font" || name == "fonts/c&cnew.font") {
+        ftPx = 11;
+    } else if (name == "fonts/JustinFont11Bold.font") {
+        ftPx = 12;
+    } else if (name == "fonts/JustinFont12Bold.font") {
+        ftPx = 13;
+    }
+    if (ftPx > 0 && buildVitaFreeTypeFont(f, ftPx)) {
+        return;
+    }
+    buildVitaSharp2xFont(f);
 }
 #endif
 
@@ -848,7 +815,7 @@ Font& Renderer::font(const std::string& name) {
         f.glyphs.emplace(be32(g), glyph);
     }
 #ifdef __vita__
-    buildVitaNativeFont(f);
+    buildVitaNativeFont(f, name);
 #endif
     return fonts_.emplace(name, std::move(f)).first->second;
 }
@@ -866,7 +833,7 @@ Font& Renderer::sourceFont(int size, const std::string& characters, bool chinese
                            12,
                            base.glyphs};
 #ifdef __vita__
-            buildVitaNativeFont(corrected);
+            buildVitaNativeFont(corrected, "fonts/num_font.font");
 #endif
             fonts_.emplace(key, std::move(corrected));
         }
@@ -915,7 +882,7 @@ Font& Renderer::sourceFont(int size, const std::string& characters, bool chinese
                            8,
                            base.glyphs};
 #ifdef __vita__
-            buildVitaNativeFont(corrected);
+            buildVitaNativeFont(corrected, "fonts/HL2.font");
 #endif
             fonts_.emplace(key, std::move(corrected));
         }
@@ -1930,37 +1897,87 @@ void Renderer::text(Font& f,
         x -= (left + right) / 2;
     }
 #ifdef __vita__
-    if (scale == 1.0f && scale_ == 1.0f && f.nativeAtlas) {
+    if (f.nativeAtlas && f.vitaMode == Font::VitaFontMode::FreeType) {
         auto t = f.nativeAtlas->value;
+        const bool oneToOne = (scale == 1.0f && scale_ == 1.0f);
+        check(SDL_SetTextureScaleMode(
+            t, oneToOne ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR));
         check(SDL_SetTextureColorMod(
             t, Uint8(color.r * tint_), Uint8(color.g * tint_), Uint8(color.b * tint_)));
         check(SDL_SetTextureAlphaMod(t, color.a));
-        for (auto cp : codepoints(text)) {
-            if (auto it = f.glyphs.find(cp); it != f.glyphs.end()) {
-                const auto& g = it->second;
-                x = std::round(x + g.pre);
-                if (g.w && g.h) {
-                    if (auto nit = f.nativeGlyphs.find(cp); nit != f.nativeGlyphs.end()) {
-                        const auto& ng = nit->second;
-                        const float lx = std::round(x);
-                        const float ly = std::round(y + float(f.baseline - g.ascent));
-                        const float px = std::round(lx * 0.75f) / 0.75f;
-                        const float py = std::round(ly * 0.75f) / 0.75f;
+        if (oneToOne) {
+            float px = std::round(x * 0.75f);
+            const float pBase = std::round((y + float(f.baseline)) * 0.75f);
+            for (auto cp : codepoints(text)) {
+                if (auto nit = f.nativeGlyphs.find(cp); nit != f.nativeGlyphs.end()) {
+                    const auto& ng = nit->second;
+                    if (ng.w > 0 && ng.h > 0) {
                         SDL_FRect src{float(ng.x), float(ng.y), float(ng.w), float(ng.h)};
-                        SDL_FRect dst{px, py, float(ng.w) / 0.75f, float(ng.h) / 0.75f};
+                        SDL_FRect dst{(px + float(ng.left)) / 0.75f,
+                                      (pBase - float(ng.top)) / 0.75f,
+                                      float(ng.w) / 0.75f,
+                                      float(ng.h) / 0.75f};
                         check(SDL_RenderTexture(renderer_, t, &src, &dst));
                     }
+                    px += ng.advance;
                 }
-                x += float(g.w) + g.post;
+            }
+            return;
+        }
+        float lx = x;
+        for (auto cp : codepoints(text)) {
+            if (auto nit = f.nativeGlyphs.find(cp); nit != f.nativeGlyphs.end()) {
+                const auto& ng = nit->second;
+                if (ng.w > 0 && ng.h > 0) {
+                    SDL_FRect src{float(ng.x), float(ng.y), float(ng.w), float(ng.h)};
+                    const auto rect = transformed(
+                        {lx + (float(ng.left) / 0.75f) * scale,
+                         y + (float(f.baseline) - float(ng.top) / 0.75f) * scale,
+                         (float(ng.w) / 0.75f) * scale,
+                         (float(ng.h) / 0.75f) * scale});
+                    SDL_FRect dst{rect.x, rect.y, rect.w, rect.h};
+                    check(SDL_RenderTexture(renderer_, t, &src, &dst));
+                }
+                lx += (ng.advance / 0.75f) * scale;
             }
         }
         return;
     }
+    if (f.nativeAtlas && f.vitaMode == Font::VitaFontMode::Sharp2x) {
+        const float physScale = scale * scale_ * 0.75f;
+        if (std::abs(physScale - std::round(physScale)) > 0.02f) {
+            auto t = f.nativeAtlas->value;
+            check(SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR));
+            check(SDL_SetTextureColorMod(
+                t, Uint8(color.r * tint_), Uint8(color.g * tint_), Uint8(color.b * tint_)));
+            check(SDL_SetTextureAlphaMod(t, color.a));
+            for (auto cp : codepoints(text)) {
+                if (auto it = f.glyphs.find(cp); it != f.glyphs.end()) {
+                    const auto& g = it->second;
+                    x = std::round(x + g.pre * scale);
+                    if (g.w && g.h) {
+                        if (auto nit = f.nativeGlyphs.find(cp); nit != f.nativeGlyphs.end()) {
+                            const auto& ng = nit->second;
+                            SDL_FRect src{float(ng.x), float(ng.y), float(ng.w), float(ng.h)};
+                            const auto rect = transformed(
+                                {std::round(x),
+                                 std::round(y + (f.baseline - g.ascent) * scale),
+                                 g.w * scale,
+                                 g.h * scale});
+                            SDL_FRect dst{rect.x, rect.y, rect.w, rect.h};
+                            check(SDL_RenderTexture(renderer_, t, &src, &dst));
+                        }
+                    }
+                    x += (g.w + g.post) * scale;
+                }
+            }
+            return;
+        }
+    }
 #endif
     auto t = f.atlas->value;
 #ifdef __vita__
-    check(SDL_SetTextureScaleMode(
-        t, scale * scale_ < 1.0f ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST));
+    check(SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST));
 #endif
     check(SDL_SetTextureColorMod(
         t, Uint8(color.r * tint_), Uint8(color.g * tint_), Uint8(color.b * tint_)));

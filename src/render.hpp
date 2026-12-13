@@ -65,13 +65,19 @@ struct Font {
     std::unordered_map<std::uint32_t, Glyph> glyphs;
     int lineHeight = 0;
 #ifdef __vita__
-    // Pre-filtered 0.75x native-pixel glyph atlas for 1:1 text on 960x544.
+    // Native 960x540 glyph atlas: FreeType 1:1 OLED pixels for proportional
+    // fonts, or 2x integer-upscaled atlas for sharp-bilinear pixel-art headers.
     struct NativeGlyph {
         int x = 0;
         int y = 0;
         int w = 0;
         int h = 0;
+        int left = 0;
+        int top = 0;
+        float advance = 0;
     };
+    enum class VitaFontMode : std::uint8_t { None, FreeType, Sharp2x };
+    VitaFontMode vitaMode = VitaFontMode::None;
     std::unique_ptr<Texture> nativeAtlas;
     std::unordered_map<std::uint32_t, NativeGlyph> nativeGlyphs;
 #endif
@@ -133,7 +139,10 @@ class Renderer {
     std::unique_ptr<Texture>
     texture(const unsigned char* pixels, int w, int h, bool keepPixels = true);
 #ifdef __vita__
-    void buildVitaNativeFont(Font& font);
+    Bytes vitaTtfBytes_;
+    bool buildVitaFreeTypeFont(Font& font, int physPixels);
+    void buildVitaSharp2xFont(Font& font);
+    void buildVitaNativeFont(Font& font, std::string_view name);
 #endif
     // Artwork decoded ahead of time, keyed by archiveKey until first requested.
     std::unique_ptr<ImagePrefetcher> prefetch_;

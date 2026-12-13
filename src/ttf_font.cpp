@@ -303,4 +303,155 @@ Font& Renderer::chineseFont(int pixels,
     out.atlas = texture(rgba.data(), w, h);
     return fonts_.emplace(std::move(key), std::move(out)).first->second;
 }
+
+#ifdef __vita__
+bool Renderer::buildVitaFreeTypeFont(Font& f, int physPixels) {
+    if (vitaTtfBytes_.empty()) {
+        try {
+            vitaTtfBytes_ = archive_.read("fonts/zh-Hans/black.ttf");
+        } catch (...) {
+            return false;
+        }
+    }
+    if (vitaTtfBytes_.empty()) {
+        return false;
+    }
+    Face face;
+    if (FT_Init_FreeType(&face.library) != 0 ||
+        FT_New_Memory_Face(face.library,
+                           vitaTtfBytes_.data(),
+                           FT_Long(vitaTtfBytes_.size()),
+                           0,
+                           &face.face) != 0 ||
+        FT_Set_Pixel_Sizes(face.face, 0, FT_UInt(physPixels)) != 0) {
+        return false;
+    }
+    std::set<std::uint32_t> chars;
+    for (const auto& [cp, _] : f.glyphs) {
+        if (cp >= 32) {
+            chars.insert(cp);
+        }
+    }
+    for (std::uint32_t cp = 32; cp <= 126; ++cp) {
+        chars.insert(cp);
+    }
+    for (std::uint32_t cp = 0xA0; cp <= 0xFF; ++cp) {
+        chars.insert(cp);
+    }
+    struct Rendered {
+        std::uint32_t cp = 0;
+        int w = 0;
+        int h = 0;
+        int left = 0;
+        int top = 0;
+        float advance = 0;
+        int ox = 0;
+        int oy = 0;
+        std::vector<unsigned char> alpha;
+    };
+    std::vector<Rendered> rendered;
+    rendered.reserve(chars.size());
+    int maxW = 1;
+    for (auto cp : chars) {
+        const auto gi = FT_Get_Char_Index(face.face, cp);
+        if (gi == 0 && cp != 32) {
+            continue;
+        }
+        if (FT_Load_Glyph(face.face, gi, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) != 0 ||
+            FT_Render_Glyph(face.face->glyph, FT_RENDER_MODE_NORMAL) != 0) {
+            continue;
+        }
+        const auto& slot = face.face->glyph;
+        const auto& bmp = slot->bitmap;
+        Rendered item;
+        item.cp = cp;
+        item.w = int(bmp.width);
+        item.h = int(bmp.rows);
+        item.left = slot->bitmap_left;
+        item.top = slot->bitmap_top;
+        item.advance = std::round(float(slot->advance.x) / 64.f);
+        if (item.w > 0 && item.h > 0) {
+            item.alpha.resize(std::size_t(item.w) * std::size_t(item.h));
+            for (int r = 0; r < item.h; ++r) {
+                for (int c = 0; c < item.w; ++c) {
+                    item.alpha[std::size_t(r) * std::size_t(item.w) + std::size_t(c)] =
+                        bmp.buffer[r * bmp.pitch + c];
+                }
+            }
+            maxW = std::max(maxW, item.w);
+        }
+        rendered.push_back(std::move(item));
+    }
+    if (rendered.empty()) {
+        return false;
+    }
+    std::sort(rendered.begin(), rendered.end(), [](const Rendered& a, const Rendered& b) {
+        return a.h != b.h ? a.h > b.h : a.w > b.w;
+    });
+    const int pad = 2;
+    const int atlasW = std::max(256, maxW + pad * 2);
+    int penX = pad;
+    int penY = pad;
+    int rowH = 0;
+    for (auto& item : rendered) {
+        if (item.w == 0 || item.h == 0) {
+            continue;
+        }
+        if (penX + item.w + pad > atlasW) {
+            penX = pad;
+            penY += rowH + pad;
+            rowH = 0;
+        }
+        item.ox = penX;
+        item.oy = penY;
+        penX += item.w + pad;
+        rowH = std::max(rowH, item.h);
+    }
+    const int atlasH = std::max(16, penY + rowH + pad);
+    Bytes rgba(std::size_t(atlasW) * std::size_t(atlasH) * 4, 255);
+    for (std::size_t i = 0; i < std::size_t(atlasW) * std::size_t(atlasH); ++i) {
+        rgba[i * 4 + 3] = 0;
+    }
+    f.nativeGlyphs.clear();
+    for (const auto& item : rendered) {
+        if (item.w > 0 && item.h > 0) {
+            for (int r = 0; r < item.h; ++r) {
+                const std::size_t dstRow = std::size_t(item.oy + r) * std::size_t(atlasW);
+                const std::size_t srcRow = std::size_t(r) * std::size_t(item.w);
+                for (int c = 0; c < item.w; ++c) {
+                    rgba[(dstRow + std::size_t(item.ox + c)) * 4 + 3] =
+                        item.alpha[srcRow + std::size_t(c)];
+                }
+            }
+        }
+        f.nativeGlyphs.emplace(
+            item.cp,
+            Font::NativeGlyph{
+                item.ox, item.oy, item.w, item.h, item.left, item.top, item.advance});
+        // Sync logical glyph advances so measure()/bounds()/wrappedLines() match
+        // the native FreeType glyphs exactly (preventing any box overflow).
+        const float logicalAdv = item.advance / 0.75f;
+        const float logicalPre = float(item.left) / 0.75f;
+        const int logicalW = item.w > 0 ? std::max(1, int(std::round(float(item.w) / 0.75f))) : 0;
+        const int logicalH = item.h > 0 ? std::max(1, int(std::round(float(item.h) / 0.75f))) : 0;
+        const int logicalAsc = int(std::round(float(item.top) / 0.75f));
+        const float logicalPost = logicalAdv - logicalPre - float(logicalW);
+        auto it = f.glyphs.find(item.cp);
+        if (it != f.glyphs.end()) {
+            it->second.w = logicalW;
+            it->second.h = logicalH;
+            it->second.ascent = logicalAsc;
+            it->second.pre = logicalPre;
+            it->second.post = logicalPost;
+        } else {
+            f.glyphs.emplace(
+                item.cp,
+                Glyph{0, 0, logicalW, logicalH, logicalAsc, logicalPre, logicalPost});
+        }
+    }
+    f.nativeAtlas = texture(rgba.data(), atlasW, atlasH, false);
+    f.vitaMode = Font::VitaFontMode::FreeType;
+    return true;
+}
+#endif
 } // namespace ftl
