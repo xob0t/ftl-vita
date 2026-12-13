@@ -8,7 +8,7 @@ The VPK contains only the executable and app metadata.
 Use [VitaSDK 2026.08.1](https://vitasdk.org/vitasdk-web/downloads.html) with the standard hard-float ABI and GCC 15.2.
 This toolchain supports C++23 and `std::format`.
 The older GCC 10.3 softfp toolchain lacks the required library support.
-Install CMake 3.25 or newer, Ninja, Bash, Git, curl and tar.
+Install CMake 3.25 or newer, Ninja, Bash, Git, curl, tar, and Python 3 with Pillow (`pip install pillow`) to generate the LiveArea PNGs.
 
 Run this from the checkout in Git Bash or a Linux shell.
 
@@ -20,7 +20,7 @@ The script uses `VITASDK` if set.
 On Windows it defaults to `%LOCALAPPDATA%\vita-port-kit\vitasdk-2026.08.1` and honors `VITA_PORT_KIT_HOME`.
 On Linux it defaults to `/usr/local/vitasdk`.
 Set `CMAKE_BUILD_PARALLEL_LEVEL` to change the default of six jobs.
-The first build fetches the same pinned dependencies as the desktop build, including SDL 3.2.26.
+The first build fetches the same pinned dependencies as the desktop build (including SDL 3.2.26) and runs `scripts/fetch-vita-livearea.py` to download official Steam FTL artwork (AppID `212680`) into `build/vita/steam-art-cache/` and compose 8-bit indexed LiveArea assets (`icon0.png`, `bg.png`, `startup.png`) without storing copyrighted artwork in the repository. Offline builds fall back to minimal procedural frames.
 
 ## Install
 
@@ -34,7 +34,7 @@ All menus and flight screens use native screen-aware gamepad focus with color-co
 Confirmations always start on the safe option (Cancel/No), focus is remembered when backing out of menus, and gameplay hotkeys only trigger on the flight HUD.
 Use the right stick for beam aiming or a free precision cursor, or tap, drag, and two-finger tap (right-click) on the front touchscreen at any time; touch hides focus brackets until the next D-pad or stick input.
 
-All Vita-specific controls and ergonomics can be customized in **Options → VITA CONTROLS** (Control Style: Console Native / Classic, Confirm Button: Cross / Circle, Front Touch: Hybrid / Pad Only, Rear Touch: Off / Autofire+Cloak / Cursor Boost, Button Prompts: Full / Compact / Off, plus **Smart Auto-Pause**: Off / Combat Start / Tactical).
+All Vita-specific UI and ergonomics can be customized in **Options → VITA CONTROLS** (UI Style: Neo-Tactical / Classic, Control Style: Console Native / Classic, Confirm Button: Cross / Circle, Front Touch: Hybrid / Pad Only, Rear Touch: Off / Autofire+Cloak / Cursor Boost / Evade Shift, Button Prompts: Full / Compact / Off, Smart Auto-Pause: Off / Combat Start / Tactical, and Pursuit Planner: On / Off).
 
 ### Menus and panels
 
@@ -61,23 +61,26 @@ All Vita-specific controls and ergonomics can be customized in **Options → VIT
 | Circle | Move crew to focused room / power down / disarm / cancel mode |
 | D-pad up, right, down, left | Arm weapons 1–4 (auto-snaps focus to Enemy Ship) |
 | Triangle | Tactical pause / unpause (also Smart Vent Room inside Door Mode) |
-| L (tap) | Cycle individual crew and jump focus straight to their room |
+| L (tap) | Cycle individual crew (prioritizing critical `<30% HP` crew) and jump focus straight to their room |
 | L (hold) + Triangle / Square / Cross / Circle | Quick command strip: Upgrades / Star Map / Return to Stations / Select All Crew (or Deselect) |
-| R (tap) | Enter/exit the **1D Power Rail** (Cyan brackets; Left/Right steps across systems, Cross/Circle adds/removes power) |
-| R (hold) + Left Stick | **8-Way Ability Radial Wheel** (Cloak, Hack, Mind Control, Teleport, Battery, Vent Room, Room Doors, Open/Close Doors, Autofire, Save Stations, Lockdown) |
+| L (hold) + D-pad up / right / down / left | Emergency triage & combat chords: Send to Medbay / 1-Tap Evade Shift / Send to Repair / Hold-Fire Salvo Sync |
+| R (tap) | Enter/exit the **1D Power Rail** (Cyan brackets; Left/Right steps across systems, Cross/Circle adds/removes power, Square swaps **Power Presets**, Triangle saves preset) |
+| R (hold) + Left Stick | **8-Way OLED Ability Radial Wheel** (live icons & status badges: Cloak, Hack, Mind Control, Teleport, Battery, Salvo Sync, Evade Shift, Smart Vent, Doors, Open/Seal All, Medbay, Autofire, Save Stations, Lockdown) |
 | R (hold) + D-pad | Toggle Drones 1–3 (Up/Right/Down) and Autofire (Left) |
-| Room Door Mode (hold Square on player room) | Left stick/D-pad toggles the bordering door in that direction, Cross toggles all bordering doors, Triangle triggers **Smart Vent Room** (opens shortest path to nearest airlock; press again to seal) |
-| Start | Pause menu |
+| Ship-Wide Spatial Door Mode (hold Square ≥ 0.30 s on player room or Radial "Doors") | Left stick/D-pad glides spatially door-to-door across the entire ship; Cross toggles ONLY the focused door; Square toggles all doors of that room; Triangle triggers **BFS Smart Vent** (opens shortest path to nearest airlock; press again to seal); Circle exits |
+| Start | Pause menu (with live battery % and local clock telemetry on Vita) |
 | Select (tap / hold) | Toggle / peek the visual PS Vita Controls Diagram |
 | Select + Cross / Circle | Shift-select (multi-select crew room) / deselect all crew |
 | Select + Start | Toggle frame time and memory overlay |
 
-Desktop builds include a deterministic controller navigation suite (`tests/controller_test.py`, 28 tests) that exercises these flows over `--automation-json` without requiring hardware or a Vita SDK.
+Desktop builds include a deterministic controller navigation suite (`tests/controller_test.py`, 31 tests) that exercises these flows over `--automation-json` without requiring hardware or a Vita SDK.
 
 ## Rendering and memory
 
 SDL's GXM renderer draws directly into a native 960×540 target (logical 1280×720 at exact 0.75× scale) and blits 1:1 nearest to 960×544 with two black rows above and below, avoiding full-frame bilinear blur.
-Proportional UI, body, crew, weapon, option, tooltip, and controller-overlay fonts (`JustinFont*`, `c&c*`) are rendered natively at exact 1:1 Vita OLED pixels via FreeType using `fonts/zh-Hans/black.ttf` from `ftl.dat`, while retro pixel-art headlines and numerals (`HL1`, `HL2`, `num_font`) use a `2×` integer-upscaled sharp-bilinear atlas so non-integer scales stay crisp without jagged nearest-neighbor doubling.
+The default **Neo-Tactical OLED UI** draws native chamfered OLED panels for Status, Crew Cards (with geometric status pips), Weapon Deck (with full titles, D-pad badges, and OLED charge bars), Event Dialogs, Store Loadout Comparison Dock, and the Star Map Pursuit Planner (`+1/+2/+3` Rebel Fleet arcs and cyan shortest path to EXIT). Fine UI icons and status glyphs opt into linear filtering (`Texture::vitaLinear`) so they don't break into jagged nearest-neighbor artifacts at 0.75× scale.
+Proportional UI, body, crew, weapon, option, tooltip, and controller-overlay fonts (`JustinFont*`, `c&c*`) — including scaled 2×/3× titles like ship names in Hangar and Upgrades — are rendered natively at exact 1:1 Vita OLED pixels via FreeType using `fonts/zh-Hans/black.ttf` from `ftl.dat`, while retro pixel-art headlines and numerals (`HL1`, `HL2`, `num_font`) use a `2×` integer-upscaled sharp-bilinear atlas.
+Pressing the Vita sleep button or switching to LiveArea automatically triggers a suspend-safe tactical pause and atomic checkpoint save via `scePowerRegisterCallback` and `SDL_EVENT_WILL_ENTER_BACKGROUND`.
 At startup the game requests 444 MHz CPU, 222 MHz GPU and 166 MHz GPU crossbar clocks through VitaSDK. It leaves higher settings alone. These clocks increase battery use.
 The game prefetches common combat effects and indicators. Enemy hulls, backgrounds and menus load on demand.
 The first playback of an effect can be delayed while a worker decodes it. Subsequent plays use cached PCM.
@@ -145,6 +148,8 @@ Build `d7214d6` ran all three phases on the same physical Vita at 444/222/166 MH
 Phase 2 averaged 3.76 ms of simulation, 7.05 ms of drawing and 5.58 ms of presentation per frame, including the display wait. The 25.27 ms frame occurred in the first measured second. Phase 3 ended with one hull point left. Its timed window did not include the destruction sequence seen in the baseline. These figures characterize active combat in the seeded encounters, and exclude the rest of the campaign.
 
 After the console-native UX upgrades and native FreeType OLED font overhaul (`1680cfe`), re-running phase 2 on the same Vita with the focus brackets, prompt strip, and new text active averaged **59.94 FPS** across 3,481 frames (`3.77 ms` update, `7.32 ms` draw, `5.13 ms` present, `22.25 ms` worst frame, `0` frames over 25 ms, `92.3 MiB` heap, `29.7 MiB` textures, `0` audio failures).
+
+With the full **Neo-Tactical OLED UI** enabled (OLED Status/Crew/Weapon Deck, Focus Inspector Ribbon, Salvo Sync, Ship-Wide Door Mode, sharp-filtered UI icons, and scaled 1:1 FreeType headers), re-running phase 2 on the same physical Vita averaged **59.92 FPS** across 3,480 frames (`3.79 ms` update, `8.16 ms` draw, `4.13 ms` present, `25.84 ms` worst frame, `1` frame over 25 ms, `91.1 MiB` heap, `26.6 MiB` textures, `0` audio failures).
 
 ### Remaining tests
 
