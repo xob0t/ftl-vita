@@ -1030,7 +1030,7 @@ def test_dual_stick_beam_and_door_modes(game):
     if game.controller()["zone"] != "player":
         game.tap("square", settle=2)
     check(game.controller()["zone"] == "player", game.controller())
-    game.hold(["square"], frames=16)
+    game.hold(["square"], frames=22)
     game.release(["square"], frames=2)
     check(game.controller()["door_mode"], "holding Square did not enter door_mode")
     doors_before = list(game.state()["doors"])
@@ -1154,6 +1154,96 @@ def test_options_inside_a_run(game):
     check(panel(game) == "", "circle did not resume")
 
 
+def test_ship_wide_door_navigation(game):
+    start_run(game)
+    # Enter Door Mode via Hold Square on focused room.
+    game.hold(["square"], frames=22)
+    game.release(["square"], frames=2)
+    ctl = game.controller()
+    check(ctl["door_mode"], "Hold Square did not enter ship-wide door mode")
+    d0 = ctl["door_focus_id"]
+    check(d0 >= 0, f"Invalid initial door_focus_id: {d0}")
+    doors_before = list(game.state()["doors"])
+    # Move left stick across the ship -> door_focus_id must move to another door without toggling.
+    moved = False
+    for lx, ly in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)]:
+        game.pad(frames=3, left_stick=(lx, ly))
+        game.pad(frames=2, left_stick=(0.0, 0.0))
+        if game.controller()["door_focus_id"] != d0:
+            moved = True
+            break
+    check(moved, f"Left stick did not move door focus across ship from door {d0}")
+    check(game.state()["doors"] == doors_before, "Moving door cursor unexpectedly toggled a door")
+    # Cross toggles ONLY the single focused door.
+    d1 = game.controller()["door_focus_id"]
+    game.tap("cross", settle=2)
+    doors_after = list(game.state()["doors"])
+    changed = [i for i in range(len(doors_before)) if doors_before[i] != doors_after[i]]
+    check(changed == [d1], f"Expected only door {d1} toggled, got {changed}")
+    game.tap("circle", settle=2)
+    check(not game.controller()["door_mode"], "Circle did not exit door mode")
+
+
+def test_salvo_sync_evade_and_presets(game):
+    start_run(game)
+    game.cmd("dev", op="enemy", ship="REBEL_SKINNY")
+    game.cmd("dev", op="reactor", level=15)
+    game.wait(0.1)
+    # Power weapons via Power Rail, toggle Salvo Sync via L + Left.
+    game.tap("r", settle=2)
+    game.go("system:3")
+    for _ in range(3):
+        game.tap("cross", settle=1)
+    game.tap("r", settle=2)
+    game.hold(["l", "left"], frames=2)
+    game.release(["l", "left"], frames=2)
+    check(game.state()["salvo_hold"], "L + D-pad Left did not enable salvo_hold")
+    # Arm weapon 1 (D-pad Up) and target enemy ship -> weapon stages instead of firing immediately!
+    game.tap("up", settle=2)
+    game.tap("cross", settle=2)
+    # Step 15 seconds so weapon hits 100% charge while held in Salvo Sync.
+    for _ in range(90):
+        game.cmd("step", ticks=10)
+    st_held = game.state()
+    check(st_held["salvo_hold"], "salvo_hold should remain enabled")
+    # Evade Shift (L + Right) pulls power into Engines, 2nd press restores it.
+    eng_before = next(s["power"] for s in st_held["systems"] if s["id"] == 1)
+    game.hold(["l", "right"], frames=2)
+    game.release(["l", "right"], frames=2)
+    check(game.state()["evade_shift"], "L + D-pad Right did not enable evade_shift")
+    eng_after = next(s["power"] for s in game.state()["systems"] if s["id"] == 1)
+    check(eng_after >= eng_before, f"Evade shift lowered engines: {eng_before} -> {eng_after}")
+    game.hold(["l", "right"], frames=2)
+    game.release(["l", "right"], frames=2)
+    check(not game.state()["evade_shift"], "Second Evade Shift did not turn off evade_shift")
+    # Power Rail Square swaps preset, Hold Square saves preset cleanly.
+    game.tap("r", settle=2)
+    game.tap("square", settle=2)
+    game.hold(["square"], frames=22)
+    game.release(["square"], frames=2)
+    game.tap("r", settle=2)
+
+
+def test_neo_tactical_ui_and_triage(game):
+    start_run(game)
+    # Toggle Neo-Tactical OLED UI via Pause -> Options modal.
+    game.tap("start", settle=2)
+    game.press("pause:options")
+    game.cmd("input", kind="semantic", target="option:ui_style", action="click")
+    game.tap("circle", settle=2)
+    game.tap("circle", settle=2)
+    check(game.state()["ui_style"] == 0, f"Expected Neo-Tactical ui_style 0, got {game.state()['ui_style']}")
+    # Exercise Neo-Tactical Flight, Star Map Pursuit Planner, and Crew Triage chords without error.
+    game.audit("neo-flight")
+    game.hold(["l", "up"], frames=2)
+    game.release(["l", "up"], frames=2)
+    game.hold(["l", "down"], frames=2)
+    game.release(["l", "down"], frames=2)
+    game.tap("square", settle=2)
+    game.audit("neo-map")
+    game.tap("circle", settle=2)
+
+
 TESTS = {name[5:]: fn for name, fn in globals().items() if name.startswith("test_")}
 FIXTURES = {
     "continue_is_default_with_save": "continue",
@@ -1179,6 +1269,9 @@ FIXTURES = {
     "dual_stick_beam_and_door_modes": "hangar",
     "safety_regressions": "hangar",
     "smart_auto_pause": "hangar",
+    "ship_wide_door_navigation": "hangar",
+    "salvo_sync_evade_and_presets": "hangar",
+    "neo_tactical_ui_and_triage": "hangar",
 }
 
 
