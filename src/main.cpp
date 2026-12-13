@@ -20,14 +20,32 @@
 #include <stdexcept>
 
 #ifdef __vita__
+#include <atomic>
 #include <fstream>
 #include <malloc.h>
 #include <psp2/io/stat.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/power.h>
 extern "C" {
 // Leave space outside newlib for GXM's pools and texture spillover.
 unsigned int _newlib_heap_size_user = 160 * 1024 * 1024;
 unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
 }
+namespace {
+std::atomic<bool> gVitaSuspending{false};
+std::atomic<bool> gVitaResumed{false};
+int vitaPowerCallback(int /*notifyId*/, int /*notifyCount*/, int powerInfo, void* /*common*/) {
+    if (powerInfo &
+        (SCE_POWER_CB_SYSTEM_SUSPEND | SCE_POWER_CB_APP_SUSPEND | SCE_POWER_CB_LOW_BATTERY_SUSPEND)) {
+        gVitaSuspending.store(true, std::memory_order_relaxed);
+    }
+    if (powerInfo &
+        (SCE_POWER_CB_SYSTEM_RESUME | SCE_POWER_CB_APP_RESUME | SCE_POWER_CB_APP_RESUMING)) {
+        gVitaResumed.store(true, std::memory_order_relaxed);
+    }
+    return 0;
+}
+} // namespace
 #endif
 
 namespace {
@@ -285,6 +303,7 @@ Json controllerJson(const ftl::Controller& controller, const ftl::NavScreen& scr
             {"beam_mode", controller.beamMode()},
             {"beam_rooms_hit", controller.beamRoomsHit()},
             {"door_mode", controller.doorMode()},
+            {"door_focus_id", controller.doorFocusId()},
             {"cursor", {cursor.x, cursor.y}},
             {"prompts", prompts}};
 }
@@ -780,7 +799,9 @@ int automation(ftl::Renderer& renderer,
                     // The frame as a pad player sees it: no arrow pointer
                     // under the focus, focus brackets under tooltips, then overlays.
                     ftl::pointerHidden = controller.hidesPointer();
+                    menu.setSuppressTooltips(controller.suppressesTooltips());
                     menu.render([&] { controller.drawFocus(renderer); });
+                    menu.setSuppressTooltips(false);
                     ftl::pointerHidden = false;
                     controller.drawOverlay(renderer);
                     renderer.present();
@@ -1133,7 +1154,25 @@ int main(int argc, char** argv) {
         // released without its mouse-up event; 0 while held or after an event.
         std::uint64_t physicalReleaseAt = 0;
         constexpr std::uint64_t lostReleaseGraceNs = 250'000'000;
+#ifdef __vita__
+        const int vitaPowerCb =
+            sceKernelCreateCallback("ftl_power_cb", 0, vitaPowerCallback, nullptr);
+        if (vitaPowerCb >= 0) {
+            scePowerRegisterCallback(vitaPowerCb);
+        }
+#endif
         while (!menu.quitting()) {
+#ifdef __vita__
+            sceKernelCheckCallback();
+            if (gVitaSuspending.exchange(false, std::memory_order_relaxed)) {
+                menu.suspendCheckpoint();
+                saveSettings();
+                ftl::logging::info("app", "suspend checkpoint flushed");
+            }
+            if (gVitaResumed.exchange(false, std::memory_order_relaxed)) {
+                applyPad(menu, controller.update(ftl::PadInput{}, 0, padScreen));
+            }
+#endif
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
                 gamepad.handleEvent(event);
@@ -1190,6 +1229,17 @@ int main(int argc, char** argv) {
                         ftl::logging::stop();
                         return 0;
                     }
+                    continue;
+                }
+                if (event.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+                    menu.suspendCheckpoint();
+                    saveSettings();
+                    applyPad(menu, controller.update(ftl::PadInput{}, 0, padScreen));
+                    continue;
+                }
+                if (event.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+                    menu.focus(true);
+                    applyPad(menu, controller.update(ftl::PadInput{}, 0, padScreen));
                     continue;
                 }
                 if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
@@ -1455,7 +1505,9 @@ int main(int argc, char** argv) {
             const auto drawStarted = SDL_GetTicksNS();
             menu.renderBoundary();
             ftl::pointerHidden = controller.hidesPointer();
+            menu.setSuppressTooltips(controller.suppressesTooltips());
             menu.render([&] { controller.drawFocus(renderer); });
+            menu.setSuppressTooltips(false);
             ftl::pointerHidden = false;
             controller.drawOverlay(renderer);
             perfOverlay.draw(renderer);

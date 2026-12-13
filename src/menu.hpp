@@ -235,6 +235,22 @@ public:
         return controls_.gameplay;
     }
 
+    void setSuppressTooltips(bool suppress) {
+        run_.setSuppressTooltips(suppress);
+    }
+
+    void suspendCheckpoint(const std::string& reason = "PAUSED: RESUMED FROM SLEEP") {
+        if (run_.isOpen() && !run_.tutorialRunning()) {
+            run_.forceSleepPause(reason);
+            if (!savePath_.empty()) {
+                try {
+                    saveRun();
+                } catch (...) {
+                }
+            }
+        }
+    }
+
     const Settings& controlSettings() const {
         return controls_;
     }

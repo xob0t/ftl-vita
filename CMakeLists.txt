@@ -93,6 +93,7 @@ add_executable(FTLRecomp
     src/run_original_save.cpp
     src/original_save.cpp
   src/run_render.cpp
+  src/run_neo_ui.cpp
   src/run_write_error.cpp
   src/settings.cpp
   src/travel.cpp
@@ -125,9 +126,28 @@ if(VITA)
   # references for condition variables. Pull these from the static SDK.
   target_link_options(FTLRecomp PRIVATE
     -Wl,-u,pthread_cancel,-u,pthread_once,-u,pthread_cond_wait,-u,pthread_cond_destroy,-u,pthread_cond_broadcast)
-  target_link_libraries(FTLRecomp PRIVATE pthread m)
+  target_link_libraries(FTLRecomp PRIVATE pthread m SceRtc_stub)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  set(FTL_VITA_LIVEAREA_DIR "${CMAKE_BINARY_DIR}/sce_sys")
+  set(FTL_VITA_ICON0 "${FTL_VITA_LIVEAREA_DIR}/icon0.png")
+  set(FTL_VITA_BG "${FTL_VITA_LIVEAREA_DIR}/livearea/contents/bg.png")
+  set(FTL_VITA_STARTUP "${FTL_VITA_LIVEAREA_DIR}/livearea/contents/startup.png")
+  add_custom_command(
+    OUTPUT "${FTL_VITA_ICON0}" "${FTL_VITA_BG}" "${FTL_VITA_STARTUP}"
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/fetch-vita-livearea.py"
+      --out-dir "${FTL_VITA_LIVEAREA_DIR}"
+      --cache-dir "${CMAKE_BINARY_DIR}/steam-art-cache"
+    DEPENDS "${PROJECT_SOURCE_DIR}/scripts/fetch-vita-livearea.py"
+    COMMENT "Fetching Steam FTL artwork and building Vita LiveArea assets"
+    VERBATIM)
   vita_create_self(eboot.bin FTLRecomp STRIPPED)
-  vita_create_vpk(ftl.vpk FTLV00001 eboot.bin NAME "FTL Recompiled" VERSION "01.00")
+  vita_create_vpk(ftl.vpk FTLV00001 eboot.bin
+    NAME "FTL Recompiled"
+    VERSION "01.00"
+    FILE "${FTL_VITA_ICON0}" sce_sys/icon0.png
+    FILE "${FTL_VITA_BG}" sce_sys/livearea/contents/bg.png
+    FILE "${FTL_VITA_STARTUP}" sce_sys/livearea/contents/startup.png
+    FILE "${PROJECT_SOURCE_DIR}/vita/sce_sys/livearea/contents/template.xml" sce_sys/livearea/contents/template.xml)
 elseif(NINTENDO_SWITCH)
   # SDL's Switch video backend renders through Mesa (EGL + GLES2) on nouveau.
   target_link_libraries(FTLRecomp PRIVATE EGL GLESv2 glapi drm_nouveau nx m)
