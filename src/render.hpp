@@ -347,6 +347,12 @@ public:
                   SDL_Color border,
                   float chamfer = 7.f,
                   float borderWidth = 1.5f);
+    void neoPlate(Rect rect,
+                  SDL_Color bezel,
+                  SDL_Color well,
+                  float chamfer = 6.f,
+                  float outerEdge = 2.f,
+                  float bezelWidth = 2.f);
     void neoBar(Rect rect,
                 float ratio,
                 SDL_Color fill,

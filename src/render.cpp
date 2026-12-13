@@ -1411,39 +1411,113 @@ void Renderer::neoPanel(
         return;
     }
     const float c = std::clamp(chamfer, 0.f, std::min(rect.w, rect.h) * 0.45f);
-    const float x0 = rect.x;
-    const float y0 = rect.y;
-    const float x1 = rect.x + rect.w;
-    const float y1 = rect.y + rect.h;
+    const auto drawOctFill = [&](Rect r, float ch, SDL_Color col) {
+        if (col.a == 0 || r.w <= 0.f || r.h <= 0.f) {
+            return;
+        }
+        r = transformed(r);
+        const float cs = std::clamp(ch * std::abs(scale_), 0.f, std::min(r.w, r.h) * 0.45f);
+        if (cs < 0.5f) {
+            check(SDL_SetRenderDrawColor(
+                renderer_, Uint8(col.r * tint_), Uint8(col.g * tint_), Uint8(col.b * tint_), col.a));
+            SDL_FRect f{r.x, r.y, r.w, r.h};
+            check(SDL_RenderFillRect(renderer_, &f));
+            return;
+        }
+        const float x0 = r.x;
+        const float y0 = r.y;
+        const float x1 = r.x + r.w;
+        const float y1 = r.y + r.h;
+        const SDL_FColor fc{col.r / 255.f * tint_, col.g / 255.f * tint_, col.b / 255.f * tint_,
+                            col.a / 255.f};
+        const SDL_Vertex verts[8] = {
+            {{x0 + cs, y0}, fc, {0, 0}}, {{x1 - cs, y0}, fc, {0, 0}},
+            {{x1, y0 + cs}, fc, {0, 0}}, {{x1, y1 - cs}, fc, {0, 0}},
+            {{x1 - cs, y1}, fc, {0, 0}}, {{x0 + cs, y1}, fc, {0, 0}},
+            {{x0, y1 - cs}, fc, {0, 0}}, {{x0, y0 + cs}, fc, {0, 0}},
+        };
+        static constexpr int idx[18] = {0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7};
+        check(SDL_RenderGeometry(renderer_, nullptr, verts, 8, idx, 18));
+    };
     if (c < 0.5f) {
         if (bg.a > 0) {
             fill(rect, bg);
         }
         if (border.a > 0 && borderWidth > 0.f) {
             const float bw = borderWidth;
-            fillRects({{x0, y0, rect.w, bw},
-                       {x0, y1 - bw, rect.w, bw},
-                       {x0, y0, bw, rect.h},
-                       {x1 - bw, y0, bw, rect.h}},
+            fillRects({{rect.x, rect.y, rect.w, bw},
+                       {rect.x, rect.y + rect.h - bw, rect.w, bw},
+                       {rect.x, rect.y, bw, rect.h},
+                       {rect.x + rect.w - bw, rect.y, bw, rect.h}},
                       border);
         }
         return;
     }
-    const std::vector<SDL_FPoint> pts{{x0 + c, y0},
-                                      {x1 - c, y0},
-                                      {x1, y0 + c},
-                                      {x1, y1 - c},
-                                      {x1 - c, y1},
-                                      {x0 + c, y1},
-                                      {x0, y1 - c},
-                                      {x0, y0 + c}};
     if (bg.a > 0) {
-        polygon(pts, bg);
+        drawOctFill(rect, c, bg);
     }
     if (border.a > 0 && borderWidth > 0.f) {
-        for (std::size_t i = 0; i < pts.size(); ++i) {
-            neoLine(pts[i], pts[(i + 1) % pts.size()], borderWidth, border);
-        }
+        const Rect ro = transformed(rect);
+        const float s = std::abs(scale_);
+        const float co = std::clamp(c * s, 0.f, std::min(ro.w, ro.h) * 0.45f);
+        const float bw = std::max(1.f, borderWidth * s);
+        const float ix0 = ro.x + bw;
+        const float iy0 = ro.y + bw;
+        const float ix1 = std::max(ix0, ro.x + ro.w - bw);
+        const float iy1 = std::max(iy0, ro.y + ro.h - bw);
+        // Diagonal bevel inset is bw * (sqrt(2) - 1) ~ 0.4142 * bw shorter per axis.
+        const float ci = std::clamp(co - bw * 0.4142f, 0.f, std::min(ix1 - ix0, iy1 - iy0) * 0.45f);
+        const SDL_FColor fc{border.r / 255.f * tint_, border.g / 255.f * tint_,
+                            border.b / 255.f * tint_, border.a / 255.f};
+        const float ox0 = ro.x;
+        const float oy0 = ro.y;
+        const float ox1 = ro.x + ro.w;
+        const float oy1 = ro.y + ro.h;
+        const SDL_Vertex verts[16] = {
+            // Outer 0..7
+            {{ox0 + co, oy0}, fc, {0, 0}}, {{ox1 - co, oy0}, fc, {0, 0}},
+            {{ox1, oy0 + co}, fc, {0, 0}}, {{ox1, oy1 - co}, fc, {0, 0}},
+            {{ox1 - co, oy1}, fc, {0, 0}}, {{ox0 + co, oy1}, fc, {0, 0}},
+            {{ox0, oy1 - co}, fc, {0, 0}}, {{ox0, oy0 + co}, fc, {0, 0}},
+            // Inner 8..15
+            {{ix0 + ci, iy0}, fc, {0, 0}}, {{ix1 - ci, iy0}, fc, {0, 0}},
+            {{ix1, iy0 + ci}, fc, {0, 0}}, {{ix1, iy1 - ci}, fc, {0, 0}},
+            {{ix1 - ci, iy1}, fc, {0, 0}}, {{ix0 + ci, iy1}, fc, {0, 0}},
+            {{ix0, iy1 - ci}, fc, {0, 0}}, {{ix0, iy0 + ci}, fc, {0, 0}},
+        };
+        static constexpr int ringIdx[48] = {
+            0, 1, 9,  0, 9,  8,  1, 2, 10, 1, 10, 9,  2, 3, 11, 2, 11, 10, 3, 4, 12, 3, 12, 11,
+            4, 5, 13, 4, 13, 12, 5, 6, 14, 5, 14, 13, 6, 7, 15, 6, 15, 14, 7, 0, 8,  7, 8,  15,
+        };
+        check(SDL_RenderGeometry(renderer_, nullptr, verts, 16, ringIdx, 48));
+    }
+}
+
+void Renderer::neoPlate(Rect rect,
+                        SDL_Color bezel,
+                        SDL_Color well,
+                        float chamfer,
+                        float outerEdge,
+                        float bezelWidth) {
+    if (rect.w <= 0.f || rect.h <= 0.f) {
+        return;
+    }
+    Rect cur = rect;
+    float ch = chamfer;
+    if (outerEdge > 0.f) {
+        neoPanel(cur, {10, 14, 18, 255}, {0, 0, 0, 0}, ch, 0.f);
+        cur = {cur.x + outerEdge, cur.y + outerEdge, std::max(0.f, cur.w - outerEdge * 2.f),
+               std::max(0.f, cur.h - outerEdge * 2.f)};
+        ch = std::max(0.f, ch - outerEdge * 0.5f);
+    }
+    if (bezel.a > 0 && bezelWidth > 0.f) {
+        neoPanel(cur, bezel, {0, 0, 0, 0}, ch, 0.f);
+        cur = {cur.x + bezelWidth, cur.y + bezelWidth, std::max(0.f, cur.w - bezelWidth * 2.f),
+               std::max(0.f, cur.h - bezelWidth * 2.f)};
+        ch = std::max(0.f, ch - bezelWidth * 0.5f);
+    }
+    if (well.a > 0) {
+        neoPanel(cur, well, {0, 0, 0, 0}, ch, 0.f);
     }
 }
 
