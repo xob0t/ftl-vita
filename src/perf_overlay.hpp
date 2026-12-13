@@ -12,6 +12,9 @@ public:
     void toggle() {
         visible_ = !visible_;
     }
+    void setVisible(bool visible) {
+        visible_ = visible;
+    }
     bool visible() const {
         return visible_;
     }

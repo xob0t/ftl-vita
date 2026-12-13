@@ -367,6 +367,12 @@ void Menu::options(const Settings& settings) {
     controls_.fullscreen = settings.fullscreen;
     controls_.lastFullscreen = settings.lastFullscreen;
     controls_.difficulty = settings.difficulty;
+    controls_.controlPreset = settings.controlPreset;
+    controls_.touchMode = settings.touchMode;
+    controls_.rearTouchMode = settings.rearTouchMode;
+    controls_.swapConfirmCancel = settings.swapConfirmCancel;
+    controls_.promptStyle = settings.promptStyle;
+    controls_.perfOverlay = settings.perfOverlay;
     controls_.gameplay = settings.gameplay;
     renderer_.setVsync(settings.vsync);
     if (!renderer_.setFullscreen(settings.fullscreen)) {
@@ -444,6 +450,13 @@ Json Menu::optionsState() const {
             {"event_choice_keys", controls_.gameplay.dialogKeys},
             {"show_paths", controls_.gameplay.showPaths},
             {"achievement_popups", controls_.gameplay.achievementPopups},
+            {"auto_pause_mode", controls_.gameplay.autoPauseMode},
+            {"control_preset", controls_.controlPreset},
+            {"touch_mode", controls_.touchMode},
+            {"rear_touch_mode", controls_.rearTouchMode},
+            {"swap_confirm_cancel", controls_.swapConfirmCancel},
+            {"prompt_style", controls_.promptStyle},
+            {"perf_overlay", controls_.perfOverlay},
             {"render_cap", renderCap_},
             {"cap_from_option", capFromOption_},
             {"focused", focused_},
@@ -606,6 +619,35 @@ bool Menu::supportAction(const std::string& target) {
         }
         if (target == "option:focus_pause") {
             controls_.focusPause = !controls_.focusPause;
+            return true;
+        }
+        if (target == "option:control_preset") {
+            controls_.controlPreset = (controls_.controlPreset + 1) % 2;
+            return true;
+        }
+        if (target == "option:swap_confirm") {
+            controls_.swapConfirmCancel = !controls_.swapConfirmCancel;
+            return true;
+        }
+        if (target == "option:touch_mode") {
+            controls_.touchMode = (controls_.touchMode + 1) % 2;
+            return true;
+        }
+        if (target == "option:rear_touch") {
+            controls_.rearTouchMode = (controls_.rearTouchMode + 1) % 3;
+            return true;
+        }
+        if (target == "option:prompt_style") {
+            controls_.promptStyle = (controls_.promptStyle + 1) % 3;
+            return true;
+        }
+        if (target == "option:auto_pause") {
+            controls_.gameplay.autoPauseMode = (controls_.gameplay.autoPauseMode + 1) % 3;
+            syncOptions();
+            return true;
+        }
+        if (target == "option:perf_overlay") {
+            controls_.perfOverlay = !controls_.perfOverlay;
             return true;
         }
         if (target == "option:vsync") {
@@ -772,6 +814,33 @@ void Menu::supportClick(float x, float y) {
             supportMove(x, y);
             return;
         }
+#ifdef __vita__
+        if (Rect{262, 217, 370, 34}.contains(x, y)) {
+            supportAction("option:control_preset");
+        } else if (Rect{262, 251, 370, 34}.contains(x, y)) {
+            supportAction("option:swap_confirm");
+        } else if (Rect{262, 285, 370, 34}.contains(x, y)) {
+            supportAction("option:touch_mode");
+        } else if (Rect{262, 319, 370, 34}.contains(x, y)) {
+            supportAction("option:rear_touch");
+        } else if (Rect{262, 353, 370, 34}.contains(x, y)) {
+            supportAction("option:prompt_style");
+        } else if (Rect{262, 387, 370, 34}.contains(x, y)) {
+            supportAction("option:language");
+        } else if (Rect{662, 217, 370, 34}.contains(x, y)) {
+            supportAction("option:auto_pause");
+        } else if (Rect{662, 251, 370, 34}.contains(x, y)) {
+            supportAction("option:dynamic_background");
+        } else if (Rect{662, 285, 370, 34}.contains(x, y)) {
+            supportAction("option:colorblind");
+        } else if (Rect{662, 319, 370, 34}.contains(x, y)) {
+            supportAction("option:show_paths");
+        } else if (Rect{662, 353, 370, 34}.contains(x, y)) {
+            supportAction("option:achievement_popup");
+        } else if (Rect{662, 387, 370, 34}.contains(x, y)) {
+            supportAction("option:perf_overlay");
+        }
+#else
         if (Rect{262, 217, 370, 34}.contains(x, y)) {
             supportAction("option:fullscreen");
         } else if (Rect{262, 319, 370, 34}.contains(x, y)) {
@@ -795,6 +864,7 @@ void Menu::supportClick(float x, float y) {
         } else if (Rect{662, controls_.fullscreen == 0 ? 353.f : 319.f, 370, 34}.contains(x, y)) {
             supportAction("option:controls");
         }
+#endif
     }
 }
 
@@ -803,6 +873,61 @@ void Menu::optionsRender() {
     renderer_.draw("img/optionsUI_new.png", 227, 140);
     constexpr SDL_Color ink{25, 49, 51, 255};
     supportText(texts_.get("options_tab", locale_), 353, 151, 63, true, ink);
+#ifdef __vita__
+    supportText("VITA CONTROLS", 252, 187, 62, false, ink);
+    supportText(texts_.get("options_frame_gameplay", locale_), 650, 187, 62, false, ink);
+    supportText(texts_.get("options_frame_audio", locale_), 413, 434, 62, false, ink);
+    const auto formatted = [&](const std::string& key, const std::string& setting) {
+        auto label = texts_.get(key, locale_);
+        const auto position = label.find("\\1");
+        if (position != std::string::npos) {
+            label.replace(position, 2, setting);
+        }
+        return label;
+    };
+    const std::array<std::string, 6> video{
+        std::string("Control Style: ") +
+            (controls_.controlPreset == 0 ? "Console Native" : "Classic"),
+        std::string("Confirm Button: ") +
+            (controls_.swapConfirmCancel ? "Circle (JP)" : "Cross"),
+        std::string("Front Touch: ") + (controls_.touchMode == 0 ? "Hybrid" : "Pad Only"),
+        std::string("Rear Touch: ") +
+            (controls_.rearTouchMode == 0 ? "Off"
+             : controls_.rearTouchMode == 1 ? "Autofire / Cloak"
+                                            : "Cursor Boost"),
+        std::string("Button Prompts: ") +
+            (controls_.promptStyle == 0 ? "Full"
+             : controls_.promptStyle == 1 ? "Compact"
+                                          : "Off"),
+        texts_.get("change_language", locale_)};
+    std::vector<std::string> gameplay{
+        std::string("Auto-Pause: ") +
+            (controls_.gameplay.autoPauseMode == 0 ? "Off"
+             : controls_.gameplay.autoPauseMode == 1 ? "Combat Start"
+                                                     : "Tactical"),
+        formatted("dynamic_back", texts_.get(controls_.gameplay.lowend ? "off" : "on", locale_)),
+        formatted("colorblind",
+                  texts_.get(controls_.gameplay.colorblind ? "enabled" : "disabled", locale_)),
+        formatted("show_paths",
+                  texts_.get(controls_.gameplay.showPaths ? "enabled" : "disabled", locale_)),
+        formatted(
+            "achievement_popup",
+            texts_.get(controls_.gameplay.achievementPopups ? "enabled" : "disabled", locale_)),
+        std::string("Perf Overlay: ") + (controls_.perfOverlay ? "On" : "Off")};
+    for (int column = 0; column < 2; ++column) {
+        const int count = column == 0 ? 6 : static_cast<int>(gameplay.size());
+        for (int row = 0; row < count; ++row) {
+            const float x = 262.f + 400.f * column;
+            const float y = 227.f + 34.f * row;
+            const auto color = Rect{x, y - 10, 370, 34}.contains(mouseX_, mouseY_)
+                                   ? SDL_Color{243, 255, 80, 255}
+                                   : SDL_Color{255, 255, 255, 255};
+            const auto& label = column == 0 ? video[static_cast<std::size_t>(row)]
+                                            : gameplay[static_cast<std::size_t>(row)];
+            supportText(label, x, y, 13, false, color);
+        }
+    }
+#else
     supportText(texts_.get("options_frame_video", locale_), 252, 187, 62, false, ink);
     supportText(texts_.get("options_frame_gameplay", locale_), 650, 187, 62, false, ink);
     supportText(texts_.get("options_frame_audio", locale_), 413, 434, 62, false, ink);
@@ -859,6 +984,7 @@ void Menu::optionsRender() {
             supportText(label, x, y, 13, false, color);
         }
     }
+#endif
     supportText(texts_.get("sound_volume", locale_), 483, 484, 13, true);
     supportText(texts_.get("music_volume", locale_), 483, 534, 13, true);
     for (int i = 0; i < 2; ++i) {

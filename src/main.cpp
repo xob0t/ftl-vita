@@ -778,11 +778,11 @@ int automation(ftl::Renderer& renderer,
                 }
                 if (q.value("controller_overlay", false)) {
                     // The frame as a pad player sees it: no arrow pointer
-                    // under the focus, then brackets, prompts and help.
+                    // under the focus, focus brackets under tooltips, then overlays.
                     ftl::pointerHidden = controller.hidesPointer();
-                    menu.render();
+                    menu.render([&] { controller.drawFocus(renderer); });
                     ftl::pointerHidden = false;
-                    controller.draw(renderer);
+                    controller.drawOverlay(renderer);
                     renderer.present();
                     stale = true;
                 }
@@ -1041,6 +1041,13 @@ int main(int argc, char** argv) {
                 settings.lastFullscreen = menu.lastFullscreen();
                 settings.difficulty = menu.difficultyDesired();
                 settings.gameplay = menu.gameplayOptions();
+                const auto& ctrl = menu.controlSettings();
+                settings.controlPreset = ctrl.controlPreset;
+                settings.touchMode = ctrl.touchMode;
+                settings.rearTouchMode = ctrl.rearTouchMode;
+                settings.swapConfirmCancel = ctrl.swapConfirmCancel;
+                settings.promptStyle = ctrl.promptStyle;
+                settings.perfOverlay = ctrl.perfOverlay;
                 settings.language = menu.locale();
                 settings.languageSelected = menu.languageSelected();
                 SDL_GetWindowSize(renderer.window(), &settings.width, &settings.height);
@@ -1098,7 +1105,15 @@ int main(int argc, char** argv) {
         ftl::NavScreen padScreen;
         ftl::PadInput lastPad;
         int padScreenAge = 4;
+        bool wasPadConnected = false;
         ftl::PerfOverlay perfOverlay;
+        perfOverlay.setVisible(menu.controlSettings().perfOverlay);
+        bool lastPerfSetting = menu.controlSettings().perfOverlay;
+#ifdef __vita__
+        int activeTouchFingers = 0;
+        SDL_FPoint firstTouchPos{640, 360};
+        bool twoFingerConsumed = false;
+#endif
 #ifdef __vita__
         std::ostringstream samples;
         if (benchmark) {
@@ -1122,6 +1137,45 @@ int main(int argc, char** argv) {
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
                 gamepad.handleEvent(event);
+#ifdef __vita__
+                const int vitaTouchMode = menu.controlSettings().touchMode;
+                if (event.type == SDL_EVENT_FINGER_DOWN) {
+                    ++activeTouchFingers;
+                    if (vitaTouchMode == 1) {
+                        continue;
+                    }
+                    const float lx = std::clamp(event.tfinger.x * 1280.f, 0.f, 1279.f);
+                    const float ly = std::clamp(event.tfinger.y * 720.f, 0.f, 719.f);
+                    if (activeTouchFingers == 1) {
+                        firstTouchPos = {lx, ly};
+                        twoFingerConsumed = false;
+                    } else if (activeTouchFingers == 2 && !twoFingerConsumed) {
+                        twoFingerConsumed = true;
+                        controller.pointerActivity(firstTouchPos.x, firstTouchPos.y);
+                        menu.cancelPointer();
+                        menu.move(firstTouchPos.x, firstTouchPos.y);
+                        menu.rightClick(firstTouchPos.x, firstTouchPos.y);
+                    }
+                    continue;
+                } else if (event.type == SDL_EVENT_FINGER_UP) {
+                    activeTouchFingers = std::max(0, activeTouchFingers - 1);
+                    if (activeTouchFingers == 0) {
+                        twoFingerConsumed = false;
+                    }
+                    continue;
+                } else if (event.type == SDL_EVENT_FINGER_MOTION) {
+                    continue;
+                }
+                const bool isTouchMouse =
+                    (event.type == SDL_EVENT_MOUSE_MOTION &&
+                     event.motion.which == SDL_TOUCH_MOUSEID) ||
+                    ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                      event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+                     event.button.which == SDL_TOUCH_MOUSEID);
+                if (isTouchMouse && (vitaTouchMode == 1 || twoFingerConsumed)) {
+                    continue;
+                }
+#endif
                 if (event.type == SDL_EVENT_MOUSE_MOTION) {
                     const auto p = renderer.logical(event.motion.x, event.motion.y);
                     controller.pointerActivity(p.x, p.y);
@@ -1141,6 +1195,7 @@ int main(int argc, char** argv) {
                 if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                     SDL_CaptureMouse(false);
                     menu.focus(false);
+                    applyPad(menu, controller.update(ftl::PadInput{}, 0, padScreen));
                 } else if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
                     menu.focus(true);
                 }
@@ -1284,7 +1339,20 @@ int main(int argc, char** argv) {
                     menu.move(touch.x, touch.y);
                 }
             }
-            if (gamepad.connected() || controller.leftHeld()) {
+            {
+                const auto& ctrl = menu.controlSettings();
+                controller.classicMode(ctrl.controlPreset == 1);
+                controller.promptStyle(ctrl.promptStyle);
+                controller.swapConfirmCancel(ctrl.swapConfirmCancel);
+                gamepad.setSwapConfirmCancel(ctrl.swapConfirmCancel);
+                gamepad.setRearTouchMode(ctrl.rearTouchMode);
+                if (ctrl.perfOverlay != lastPerfSetting) {
+                    lastPerfSetting = ctrl.perfOverlay;
+                    perfOverlay.setVisible(ctrl.perfOverlay);
+                }
+            }
+            const bool padConnected = gamepad.connected();
+            if (padConnected || wasPadConnected || controller.leftHeld()) {
                 controller.style(gamepad.style());
                 const auto input = gamepad.read();
                 if (++padScreenAge >= 4 || input.buttons != lastPad.buttons ||
@@ -1305,6 +1373,7 @@ int main(int argc, char** argv) {
                 }
                 applyPad(menu, actions);
             }
+            wasPadConnected = padConnected;
             // Recover a missed platform mouse-up without dropping equipment at
             // an unrelated coordinate. Normal release still owns valid swaps.
             // The physical button state changes before its mouse-up message is
@@ -1378,15 +1447,17 @@ int main(int argc, char** argv) {
             previous = now;
             if (controller.takePerfToggle()) {
                 perfOverlay.toggle();
+                lastPerfSetting = perfOverlay.visible();
+                menu.setPerfOverlaySetting(lastPerfSetting);
             }
             // Upload artwork the prefetch worker has decoded, a little per frame.
             renderer.pumpPrefetch(2);
             const auto drawStarted = SDL_GetTicksNS();
             menu.renderBoundary();
             ftl::pointerHidden = controller.hidesPointer();
-            menu.render();
+            menu.render([&] { controller.drawFocus(renderer); });
             ftl::pointerHidden = false;
-            controller.draw(renderer);
+            controller.drawOverlay(renderer);
             perfOverlay.draw(renderer);
             const auto drawFinished = SDL_GetTicksNS();
             renderer.present();

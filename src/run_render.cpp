@@ -1181,6 +1181,26 @@ void Run::armamentLabels(const EquipmentDefinition& blueprint,
         y += textLineHeight(7, title);
     }
     if (key >= 0) {
+#if defined(__vita__) || defined(__SWITCH__)
+        if (!drone && key >= 1 && key <= 4) {
+            const float cx = position.x + 89.f;
+            const float cy = position.y + 31.5f;
+            if (key == 1) { // D-pad Up
+                renderer_.polygon({{cx, cy - 4.f}, {cx + 4.f, cy + 3.f}, {cx - 4.f, cy + 3.f}},
+                                  color);
+            } else if (key == 2) { // D-pad Right
+                renderer_.polygon({{cx + 4.f, cy}, {cx - 3.f, cy - 4.f}, {cx - 3.f, cy + 4.f}},
+                                  color);
+            } else if (key == 3) { // D-pad Down
+                renderer_.polygon({{cx, cy + 4.f}, {cx + 4.f, cy - 3.f}, {cx - 4.f, cy - 3.f}},
+                                  color);
+            } else { // D-pad Left
+                renderer_.polygon({{cx - 4.f, cy}, {cx + 3.f, cy - 4.f}, {cx + 3.f, cy + 4.f}},
+                                  color);
+            }
+            return;
+        }
+#endif
         const int offset = key == 1 ? 5 : key == 4 || key == 7 ? 3 : 4;
         text(std::to_string(key), position.x + 83 + offset, position.y + 25, 5, false, color);
     }
@@ -2420,6 +2440,16 @@ void Run::render() {
     hud(false);
     if ((userPause_ || event_) && jumpTicks_ == 0 && arrivalTicks_ == 0) {
         const float pulse = std::lerp(previousPauseBlink_, pauseBlink_, uiAlpha_) / .75f;
+#ifdef __vita__
+        if (userPause_ && !event_) {
+            renderer_.fill({490, 535, 300, 68}, {8, 20, 24, 185});
+            const SDL_Color border{235, 245, 229, 110};
+            renderer_.fill({490, 535, 300, 1}, border);
+            renderer_.fill({490, 602, 300, 1}, border);
+            renderer_.fill({490, 535, 1, 68}, border);
+            renderer_.fill({789, 535, 1, 68}, border);
+        }
+#endif
         for (const auto& [image, alpha] : std::array<std::pair<const char*, float>, 2>{
                  {{"img/Text_pause1.png", 1.f}, {"img/Text_pause2.png", pulse}}}) {
             auto& art = renderer_.image(image);
@@ -2435,6 +2465,19 @@ void Run::render() {
         for (const auto& line : wrappedText(5, message, 1280)) {
             text(line, 640, lineY, 5, true, {255, 255, 255, Uint8(255 * (.6f + .3f * pulse))});
             lineY += textLineHeight(5, message);
+        }
+        if (userPause_ && !autoPauseBanner_.empty()) {
+            auto& bfont = renderer_.font("fonts/JustinFont12Bold.font");
+            const float bw = std::round(renderer_.measure(bfont, autoPauseBanner_) + 24.f);
+            const float bx = std::round(640.f - bw * 0.5f);
+            const float by = 506.f;
+            renderer_.fill({bx, by, bw, 24}, {12, 26, 30, 225});
+            const SDL_Color gold{255, 225, 96, 235};
+            renderer_.fill({bx, by, bw, 2}, gold);
+            renderer_.fill({bx, by + 22, bw, 2}, gold);
+            renderer_.fill({bx, by, 2, 24}, gold);
+            renderer_.fill({bx + bw - 2, by, 2, 24}, gold);
+            renderer_.text(bfont, autoPauseBanner_, 640.f, by + 3.f, 1.f, gold, true);
         }
     }
     // CommandGui::RenderStatic0x520a70 renders SpaceStatus after scenery,

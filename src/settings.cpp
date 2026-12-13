@@ -202,7 +202,10 @@ void Settings::setHotkey(const std::string& action, int key) {
 
 void Settings::validate() const {
     if (fullscreen < 0 || fullscreen > 3 || lastFullscreen < 0 || lastFullscreen > 3 ||
-        difficulty < 0 || difficulty > 2 || gameplay.dialogKeys < 0 || gameplay.dialogKeys > 2) {
+        difficulty < 0 || difficulty > 2 || gameplay.dialogKeys < 0 || gameplay.dialogKeys > 2 ||
+        gameplay.autoPauseMode < 0 || gameplay.autoPauseMode > 2 || controlPreset < 0 ||
+        controlPreset > 1 || touchMode < 0 || touchMode > 1 || rearTouchMode < 0 ||
+        rearTouchMode > 2 || promptStyle < 0 || promptStyle > 2) {
         throw std::runtime_error("invalid_option_mode");
     }
     if (!supportedLanguage(language)) {
@@ -284,6 +287,17 @@ Settings Settings::read(const std::filesystem::path& path) {
     result.gameplay.colorblind = j.value("colorblind", false);
     result.gameplay.showPaths = j.value("show_paths", true);
     result.gameplay.achievementPopups = j.value("achievement_popups", true);
+#ifdef __vita__
+    result.gameplay.autoPauseMode = mode("auto_pause_mode", 2, 1);
+#else
+    result.gameplay.autoPauseMode = mode("auto_pause_mode", 2, 0);
+#endif
+    result.controlPreset = mode("control_preset", 1, 0);
+    result.touchMode = mode("touch_mode", 1, 0);
+    result.rearTouchMode = mode("rear_touch_mode", 2, 0);
+    result.swapConfirmCancel = j.value("swap_confirm_cancel", false);
+    result.promptStyle = mode("prompt_style", 2, 0);
+    result.perfOverlay = j.value("perf_overlay", false);
     if (j.contains("hotkeys")) {
         if (!j.at("hotkeys").is_object()) {
             throw std::runtime_error("invalid_hotkeys");
@@ -334,6 +348,13 @@ void Settings::write(const std::filesystem::path& path) const {
                           {"colorblind", gameplay.colorblind},
                           {"show_paths", gameplay.showPaths},
                           {"achievement_popups", gameplay.achievementPopups},
+                          {"auto_pause_mode", gameplay.autoPauseMode},
+                          {"control_preset", controlPreset},
+                          {"touch_mode", touchMode},
+                          {"rear_touch_mode", rearTouchMode},
+                          {"swap_confirm_cancel", swapConfirmCancel},
+                          {"prompt_style", promptStyle},
+                          {"perf_overlay", perfOverlay},
                           {"window_width", width},
                           {"window_height", height},
                           {"music_volume", musicVolume},

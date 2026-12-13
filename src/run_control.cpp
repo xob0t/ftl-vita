@@ -2199,9 +2199,85 @@ void Run::advanceTick() {
         return;
     }
     if (!animateShips) {
+        if (userPause_) {
+            apWasHostile_ = hostile_;
+        }
         return;
     }
     advanceWorld();
+    checkAutoPause();
+}
+
+void Run::checkAutoPause() {
+    if (options_.autoPauseMode <= 0 || defeated_ || event_ || mapOpen_ || !panel_.empty() ||
+        jumpTicks_ > 0 || arrivalTicks_ > 0) {
+        apWasHostile_ = hostile_;
+        return;
+    }
+    int boarders = 0;
+    for (const auto& ec : enemy_.crew) {
+        if (ec.intruder && ec.health > 0 && !ec.dead && !ec.dying && !ec.outOfGame) {
+            ++boarders;
+        }
+    }
+    bool lowCrew = false;
+    for (const auto idx : crewRoster()) {
+        const auto& c = crew_[idx];
+        if (c.health > 0 && !c.dead && !c.dying && !c.controlled) {
+            const float maxHp =
+                std::max(1.f, crewMaximumHealth(c.appearance.species) + c.healthBoost);
+            if (c.health / maxHp < 0.25f) {
+                lowCrew = true;
+                break;
+            }
+        }
+    }
+    const bool critHull = hull_ > 0 && hull_ <= 5;
+    bool allWeaponsReady = false;
+    if (hostile_ && enemy_.present) {
+        int poweredCount = 0;
+        int readyCount = 0;
+        for (std::size_t i = 0; i < ship_.weapons.size() && i < weaponPower_.size() &&
+                                i < combatWeapons_.size();
+             ++i) {
+            if (!weaponPower_[i]) {
+                continue;
+            }
+            ++poweredCount;
+            const auto& bp = catalog_.equipment(ship_.weapons[i]);
+            const auto& w = combatWeapons_[i];
+            const bool ready =
+                bp.chargeLevels > 1 ? w.chargeLevel >= std::max(1, w.goalChargeLevel)
+                                    : w.charge >= (w.cooldown > 0 ? w.cooldown : bp.cooldown);
+            if (ready) {
+                ++readyCount;
+            }
+        }
+        allWeaponsReady = poweredCount > 0 && readyCount == poweredCount;
+    }
+    const char* reason = nullptr;
+    if (hostile_ && !apWasHostile_) {
+        reason = "AUTO-PAUSED: COMBAT START";
+    } else if (options_.autoPauseMode >= 2) {
+        if (boarders > apPrevBoarders_) {
+            reason = "AUTO-PAUSED: BOARDERS!";
+        } else if (lowCrew && !apPrevLowCrew_) {
+            reason = "AUTO-PAUSED: CREW CRITICAL!";
+        } else if (critHull && !apPrevCritHull_) {
+            reason = "AUTO-PAUSED: HULL CRITICAL!";
+        } else if (allWeaponsReady && !apPrevWeaponsReady_) {
+            reason = "AUTO-PAUSED: WEAPONS READY";
+        }
+    }
+    apWasHostile_ = hostile_;
+    apPrevBoarders_ = boarders;
+    apPrevLowCrew_ = lowCrew;
+    apPrevCritHull_ = critHull;
+    apPrevWeaponsReady_ = allWeaponsReady;
+    if (reason && !userPause_) {
+        userPause_ = true;
+        autoPauseBanner_ = reason;
+    }
 }
 
 void Run::cancelAim() {
@@ -2807,6 +2883,10 @@ void Run::key(const std::string& key) {
         // being edited. KeyDown then still offers the key to that box.
         if (!defeated_ && jumpTicks_ == 0 && arrivalTicks_ == 0) {
             userPause_ = !userPause_;
+            if (!userPause_) {
+                autoPauseBanner_.clear();
+                apWasHostile_ = hostile_;
+            }
         }
         (void)writeErrorKey(key);
         return;
@@ -2971,6 +3051,10 @@ void Run::key(const std::string& key) {
     if (key == "Space") {
         if (jumpTicks_ == 0 && arrivalTicks_ == 0) {
             userPause_ = !userPause_;
+            if (!userPause_) {
+                autoPauseBanner_.clear();
+                apWasHostile_ = hostile_;
+            }
         }
         return;
     }

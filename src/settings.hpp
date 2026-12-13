@@ -14,6 +14,12 @@ struct RunOptions {
     bool showPaths = true;
     bool achievementPopups = true;
     int dialogKeys = 1;
+#ifdef __vita__
+    // 0 = Off, 1 = Combat Start, 2 = Tactical (Combat + Boarders + Low Crew/Hull + Weapons Ready)
+    int autoPauseMode = 1;
+#else
+    int autoPauseMode = 0;
+#endif
 };
 
 // Native reconstruction settings. This is not the original settings.ini format.
@@ -30,6 +36,13 @@ struct Settings {
     int difficulty = 1;
     int fullscreen = 0;
     int lastFullscreen = 0;
+    // Handheld / Vita controller & display preferences.
+    int controlPreset = 0;    // 0 = Console Native, 1 = Classic
+    int touchMode = 0;        // 0 = Hybrid (2-finger right-click), 1 = Pad Only
+    int rearTouchMode = 0;    // 0 = Off, 1 = L2/R2 Autofire+Cloak, 2 = Cursor Boost
+    bool swapConfirmCancel = false;
+    int promptStyle = 0;      // 0 = Full, 1 = Compact, 2 = Off
+    bool perfOverlay = false;
     RunOptions gameplay{};
     // Original SDL 1 key numbers; never cast these to SDL 3 keycodes.
     static std::map<std::string, int> defaultHotkeys();

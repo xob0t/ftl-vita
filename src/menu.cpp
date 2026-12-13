@@ -244,10 +244,14 @@ void Menu::language(const std::string& value) {
     noSaveText_ = texts_.get("no_load", value);
     yesText_ = texts_.get("button_confirm", value);
     noText_ = texts_.get("button_cancel", value);
+#ifdef __vita__
+    versionText_ = "FTL 1.6.9  |  PS Vita";
+#else
     versionText_ = "Steam " + texts_.get("version", value);
     if (auto p = versionText_.find("\\1"); p != std::string::npos) {
         versionText_.replace(p, 2, "1.6.9");
     }
+#endif
     for (auto& b : buttons_) {
         auto& t = renderer_.image(asset(b.asset + "_on.png"));
         b.rect.x = 1200.f - t.w;
@@ -1428,7 +1432,7 @@ void Menu::renderBoundary() {
     }
 }
 
-void Menu::render() {
+void Menu::render(const std::function<void()>& beforeOuter) {
     if (modal_ == "credits") {
         renderer_.clear();
         creditsRender();
@@ -1456,6 +1460,9 @@ void Menu::render() {
         }
         run_.renderWriteError();
         run_.renderApplicationPopup();
+        if (beforeOuter) {
+            beforeOuter();
+        }
         run_.renderOuter();
         ++frame_;
         return;
@@ -1463,6 +1470,9 @@ void Menu::render() {
     if (hangar_.isOpen()) {
         hangar_.render();
         run_.renderApplicationPopup();
+        if (beforeOuter) {
+            beforeOuter();
+        }
         hangar_.renderOuter();
         ++frame_;
         return;
@@ -1490,10 +1500,12 @@ void Menu::render() {
         std::string suffix = !b.active ? "_off.png" : b.hover ? "_select2.png" : "_on.png";
         renderer_.draw(asset(b.asset + suffix), b.rect.x, b.rect.y, tint);
     }
+#ifndef __vita__
     renderer_.draw("img/itb_banner_ftl_on.png", 0, 595, tint);
     auto& mech = renderer_.image("img/itb_mech_punch_a.png");
     Rect src{float((animationTick_ % 72) / 18) * 80, 0, 80, 68};
     renderer_.draw(mech, {25, 610, 80, 68}, &src, tint);
+#endif
     auto& small = localizedFont(10, versionText_);
     const auto& version = versionText_;
     auto [vl, vr] = renderer_.bounds(small, version);
@@ -1533,6 +1545,9 @@ void Menu::render() {
     }
     supportRender();
     run_.renderApplicationPopup();
+    if (beforeOuter) {
+        beforeOuter();
+    }
     if (modal_ == "stats") {
         statsTooltipRender(true);
     }

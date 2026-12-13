@@ -734,7 +734,9 @@ std::vector<Hangar::Button> Hangar::buttons(bool includeTutorial) {
          {1082, 28, 152, 48},
          64,
          advanced_ || (family_ != 9 && type_ != 2)},
+#if !defined(__vita__) && !defined(__SWITCH__)
         {"rename", texts_.get("ship_rename_button", locale_), {14, 16, 94, 32}},
+#endif
         {"previous", "<", {33, 145, 32, 28}, 62, canCycle},
         {"next", ">", {126, 145, 32, 28}, 62, canCycle},
         {"list", texts_.get("ship_list_button", locale_), {70, 145, 51, 28}},

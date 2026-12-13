@@ -733,6 +733,7 @@ class Run {
     void advanceTravel();
     void convertFleetLocation(int index);
     void advanceTick();
+    void checkAutoPause();
     void travelMap();
     int hoveredBeacon() const;
     int sectorPotentialAt(float x, float y) const;
@@ -1956,6 +1957,13 @@ class Run {
     int sectorPotential_ = -1;
     std::uint64_t scrapFailureAnimation_ = 0;
     std::uint64_t messageTick_ = 0;
+    // Smart Auto-Pause edge-triggered state (never re-pauses in a loop).
+    bool apWasHostile_ = false;
+    int apPrevBoarders_ = 0;
+    bool apPrevLowCrew_ = false;
+    bool apPrevCritHull_ = false;
+    bool apPrevWeaponsReady_ = false;
+    std::string autoPauseBanner_;
     RandomStream combatRandom_{0};
     RandomStream resourceFeedbackRandom_{0};
     std::uint64_t nextProjectile_ = 1;

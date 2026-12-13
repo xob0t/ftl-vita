@@ -4,6 +4,9 @@
 #ifdef __SWITCH__
 #include <switch.h>
 #endif
+#ifdef __vita__
+#include <psp2/touch.h>
+#endif
 
 namespace ftl {
 namespace {
@@ -123,6 +126,19 @@ PadStyle GamepadDevice::style() const {
 #endif
 }
 
+void GamepadDevice::setRearTouchMode(int mode) {
+    rearTouchMode_ = mode;
+#ifdef __vita__
+    if (mode != 0 && !rearTouchInitialized_) {
+        sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
+        rearTouchInitialized_ = true;
+    } else if (mode == 0 && rearTouchInitialized_) {
+        sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_STOP);
+        rearTouchInitialized_ = false;
+    }
+#endif
+}
+
 PadInput GamepadDevice::read() {
     PadInput input;
     if (pad_ == nullptr) {
@@ -136,8 +152,10 @@ PadInput GamepadDevice::read() {
     const auto axis = [&](SDL_GamepadAxis a) {
         return axes_[a];
     };
-    const auto confirm = SDL_GAMEPAD_BUTTON_SOUTH;
-    const auto cancel = SDL_GAMEPAD_BUTTON_EAST;
+    const auto confirm =
+        swapConfirmCancel_ ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+    const auto cancel =
+        swapConfirmCancel_ ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
     const auto north = SDL_GAMEPAD_BUTTON_NORTH;
     const auto west = SDL_GAMEPAD_BUTTON_WEST;
 #else
@@ -184,6 +202,24 @@ PadInput GamepadDevice::read() {
     input.leftY = axis(SDL_GAMEPAD_AXIS_LEFTY) / 32767.f;
     input.rightX = axis(SDL_GAMEPAD_AXIS_RIGHTX) / 32767.f;
     input.rightY = axis(SDL_GAMEPAD_AXIS_RIGHTY) / 32767.f;
+#ifdef __vita__
+    if (rearTouchMode_ != 0 && rearTouchInitialized_) {
+        SceTouchData back{};
+        if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &back, 1) > 0 && back.reportNum > 0) {
+            if (rearTouchMode_ == 2) {
+                input.boost = true;
+            } else if (rearTouchMode_ == 1) {
+                for (unsigned i = 0; i < back.reportNum; ++i) {
+                    if (back.report[i].x < 960) {
+                        set(PadButton::LeftStick, true);
+                    } else {
+                        set(PadButton::RightStick, true);
+                    }
+                }
+            }
+        }
+    }
+#endif
     return input;
 }
 

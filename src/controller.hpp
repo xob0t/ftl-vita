@@ -117,6 +117,20 @@ public:
         return classicMode_;
     }
 
+    void promptStyle(int style) {
+        if (promptStyle_ != style) {
+            promptStyle_ = style;
+            measured_.clear();
+        }
+    }
+
+    void swapConfirmCancel(bool swap) {
+        if (swapConfirmCancel_ != swap) {
+            swapConfirmCancel_ = swap;
+            measured_.clear();
+        }
+    }
+
     // One frame: compares the snapshot with the previous one and returns the
     // actions to apply. `screen` describes the screen as it is now.
     std::vector<PadAction> update(const PadInput& input, double seconds, const NavScreen& screen);
@@ -136,8 +150,13 @@ public:
         return std::exchange(perfToggle_, false);
     }
 
-    // Draws the focus brackets, the prompt strip and, while Select is held,
-    // the controls card. Call after the frame.
+    // Draws the focus brackets, beam preview and door badges (call BEFORE
+    // game tooltips so tooltips always read above focus brackets).
+    void drawFocus(Renderer& renderer) const;
+    // Draws HUD overlays: Hold-L strip, Hold-R radial, prompts and visual
+    // controls diagram (call AFTER the frame).
+    void drawOverlay(Renderer& renderer) const;
+    // Convenience wrapper calling drawFocus() then drawOverlay().
     void draw(Renderer& renderer) const;
 
     // For tests and the automation protocol.
@@ -259,6 +278,8 @@ private:
     std::vector<RadialEntry> radialItems_;
     // Console-native flight focus zones & auto-target snap.
     bool classicMode_ = false;
+    int promptStyle_ = 0; // 0 = Full, 1 = Compact, 2 = Off
+    bool swapConfirmCancel_ = false;
     NavZone activeZone_ = NavZone::PlayerShip;
     bool wasArmed_ = false;
     bool enemyPresent_ = false;

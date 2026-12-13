@@ -235,6 +235,14 @@ public:
         return controls_.gameplay;
     }
 
+    const Settings& controlSettings() const {
+        return controls_;
+    }
+
+    void setPerfOverlaySetting(bool enabled) {
+        controls_.perfOverlay = enabled;
+    }
+
     Menu(Renderer& renderer, const Archive& archive, Audio& audio, std::uint32_t startupSeed = 0);
 
     void liveSeeds(bool enabled) {
@@ -419,7 +427,7 @@ public:
     }
 
     void renderBoundary();
-    void render();
+    void render(const std::function<void()>& beforeOuter = {});
     void semantic(const std::string& target, const std::string& action);
     // What a gamepad can focus on the current screen (menu_nav.cpp).
     NavScreen navigation();

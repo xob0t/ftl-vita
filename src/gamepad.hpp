@@ -33,6 +33,12 @@ public:
         return pad_ != nullptr;
     }
 
+    void setSwapConfirmCancel(bool swap) {
+        swapConfirmCancel_ = swap;
+    }
+
+    void setRearTouchMode(int mode);
+
     // Switch: touches since the last call, in logical 1280x720 coordinates.
     std::vector<TouchAction> pollTouch();
 
@@ -42,6 +48,8 @@ public:
 
 private:
     SDL_Gamepad* pad_ = nullptr;
+    bool swapConfirmCancel_ = false;
+    int rearTouchMode_ = 0;
     bool touchHeld_ = false;
     float touchX_ = 0;
     float touchY_ = 0;
@@ -49,6 +57,7 @@ private:
     SDL_JoystickID padId_ = 0;
     bool buttons_[SDL_GAMEPAD_BUTTON_COUNT] = {};
     Sint16 axes_[SDL_GAMEPAD_AXIS_COUNT] = {};
+    bool rearTouchInitialized_ = false;
     void readPad();
 #endif
     void open(SDL_JoystickID id);

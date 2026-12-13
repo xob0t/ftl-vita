@@ -92,6 +92,20 @@ NavScreen Menu::supportNavigation() {
         const auto row = [&](const char* id, float x, float y) {
             item(screen, id, {x, y, 370, 34});
         };
+#ifdef __vita__
+        row("option:control_preset", 262, 217);
+        row("option:swap_confirm", 262, 251);
+        row("option:touch_mode", 262, 285);
+        row("option:rear_touch", 262, 319);
+        row("option:prompt_style", 262, 353);
+        row("option:language", 262, 387);
+        row("option:auto_pause", 662, 217);
+        row("option:dynamic_background", 662, 251);
+        row("option:colorblind", 662, 285);
+        row("option:show_paths", 662, 319);
+        row("option:achievement_popup", 662, 353);
+        row("option:perf_overlay", 662, 387);
+#else
         row("option:fullscreen", 262, 217);
         row("option:vsync", 262, 251);
         row("option:frame_limit", 262, 285);
@@ -105,6 +119,7 @@ NavScreen Menu::supportNavigation() {
             row("option:focus_pause", 662, 319);
         }
         row("option:controls", 662, controls_.fullscreen == 0 ? 353.f : 319.f);
+#endif
         // Clicking a slider jumps the volume to the pointer; adjust instead.
         for (const auto& [id, y, down, up] :
              {std::tuple{"option:sound", 476.f, "option:sound_down", "option:sound_up"},
@@ -129,7 +144,11 @@ NavScreen Menu::supportNavigation() {
         item(screen,
              "support:close",
              supportButtonRect(texts_.get("button_close", locale_), 1019, 441, 103));
+#ifdef __vita__
+        screen.initial = "option:control_preset";
+#else
         screen.initial = "option:fullscreen";
+#endif
         return screen;
     }
     // support_error and anything else drawn by supportRender's fallback.

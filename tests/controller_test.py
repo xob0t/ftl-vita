@@ -1095,6 +1095,50 @@ def test_safety_regressions(game):
     game.tap("circle", settle=2)
 
 
+def test_smart_auto_pause(game):
+    start_run(game)
+    # Enable Tactical Auto-Pause (mode 2) via Options semantic action.
+    game.tap("start", settle=2)
+    game.press("pause:options")
+    game.cmd("input", kind="semantic", target="option:auto_pause", action="click")
+    game.cmd("input", kind="semantic", target="option:auto_pause", action="click")
+    game.tap("circle", settle=2)
+    game.tap("circle", settle=2)
+    check(panel(game) == "", panel(game))
+    # Ensure unpaused, then trigger Tactical Auto-Pause when weapons finish charging (~12s).
+    if game.state()["user_pause"]:
+        game.tap("triangle", settle=2)
+    game.cmd("dev", op="enemy", ship="REBEL_SKINNY")
+    if game.state()["user_pause"]:
+        # Verify unpausing after a manual/dev pause does NOT loop-pause on Combat Start.
+        game.tap("triangle", settle=2)
+        game.cmd("step", ticks=2)
+        check(not game.state()["user_pause"], "Smart Auto-Pause paused after manual unpause")
+    else:
+        game.cmd("step", ticks=2)
+        check(game.state()["user_pause"], "Smart Auto-Pause did not pause on combat start")
+        game.tap("triangle", settle=2)
+        check(not game.state()["user_pause"], "Triangle did not resume from auto-pause")
+        game.cmd("step", ticks=2)
+        check(not game.state()["user_pause"], "Smart Auto-Pause re-paused in a loop")
+    # Power Kestrel's weapons via 1D Power Rail, then step up to 15s -> Weapons Ready auto-pauses!
+    game.tap("r", settle=2)
+    game.go("system:3")
+    game.tap("cross", settle=2)
+    game.tap("cross", settle=2)
+    game.tap("r", settle=2)
+    paused_hit = False
+    for _ in range(90):
+        game.cmd("step", ticks=10)
+        if game.state()["user_pause"]:
+            paused_hit = True
+            break
+    check(paused_hit, "Tactical Auto-Pause never triggered during live combat")
+    game.tap("triangle", settle=2)
+    game.cmd("step", ticks=2)
+    check(not game.state()["user_pause"], "Tactical Auto-Pause looped immediately after resume")
+
+
 def test_options_inside_a_run(game):
     start_run(game)
     game.tap("start", settle=2)
@@ -1134,6 +1178,7 @@ FIXTURES = {
     "flight_zones_rail_and_radial": "hangar",
     "dual_stick_beam_and_door_modes": "hangar",
     "safety_regressions": "hangar",
+    "smart_auto_pause": "hangar",
 }
 
 

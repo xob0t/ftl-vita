@@ -1409,7 +1409,7 @@ float Controller::glyphWidth(Renderer& renderer, PadButton button) const {
         if (style_ == PadStyle::PlayStation) {
             auto& font = renderer.font("fonts/JustinFont12Bold.font");
             return std::round(
-                renderer.measure(font, button == PadButton::Start ? "START" : "SELECT", .8f) + 8);
+                renderer.measure(font, button == PadButton::Start ? "START" : "SELECT", .92f) + 8);
         }
         return 20;
     case PadButton::Shift:
@@ -1448,7 +1448,7 @@ void Controller::drawGlyph(Renderer& renderer, PadButton button, float x, float 
         if (style_ == PadStyle::PlayStation &&
             (button == PadButton::Start || button == PadButton::Select)) {
             name = button == PadButton::Start ? "START" : "SELECT";
-            renderer.text(font, name, cx, cy - float(font.height) / 2 * .8f, .8f, teal, true);
+            renderer.text(font, name, cx, cy - float(font.height) / 2 * .92f, .92f, teal, true);
             return;
         }
         label(name);
@@ -1459,7 +1459,15 @@ void Controller::drawGlyph(Renderer& renderer, PadButton button, float x, float 
         label(buttonName(style_, button));
         return;
     }
-    switch (button) {
+    PadButton visual = button;
+    if (swapConfirmCancel_) {
+        if (visual == PadButton::Confirm) {
+            visual = PadButton::Cancel;
+        } else if (visual == PadButton::Cancel) {
+            visual = PadButton::Confirm;
+        }
+    }
+    switch (visual) {
     case PadButton::Confirm:
         bar(renderer, {cx - 4.5f, cy - 4.5f}, {cx + 4.5f, cy + 4.5f}, 2.4f, teal);
         bar(renderer, {cx - 4.5f, cy + 4.5f}, {cx + 4.5f, cy - 4.5f}, 2.4f, teal);
@@ -1483,6 +1491,11 @@ void Controller::drawGlyph(Renderer& renderer, PadButton button, float x, float 
 }
 
 void Controller::draw(Renderer& renderer) const {
+    drawFocus(renderer);
+    drawOverlay(renderer);
+}
+
+void Controller::drawFocus(Renderer& renderer) const {
     if (device_ != Device::Pad) {
         return;
     }
@@ -1594,6 +1607,16 @@ void Controller::draw(Renderer& renderer) const {
             }
         }
     }
+}
+
+void Controller::drawOverlay(Renderer& renderer) const {
+    if (device_ != Device::Pad) {
+        return;
+    }
+    renderer.setClip(std::nullopt);
+    renderer.setTint(1);
+    renderer.setTransform();
+    auto& font = renderer.font("fonts/JustinFont12Bold.font");
     // Hold-L command strip (cross-hand: left hand holds L, right hand taps face buttons).
     if (flight_ && !classicMode_ && lStripVisible_ && !help_) {
         const std::array<std::pair<PadButton, const char*>, 4> entries{
@@ -1687,18 +1710,25 @@ void Controller::draw(Renderer& renderer) const {
         frame(renderer, {fx, fy, fw, 22}, 1, {235, 245, 229, 95});
         renderer.text(font, foot, cx, fy + 3, 0.9f, ivory, true);
     }
-    if (!prompts_.empty() && !help_ && promptPlace_ != NavScreen::Prompts::Hidden) {
+    if (!prompts_.empty() && !help_ && promptPlace_ != NavScreen::Prompts::Hidden &&
+        promptStyle_ != 2) {
+        const std::size_t maxShown =
+            promptStyle_ == 1 ? std::min<std::size_t>(prompts_.size(), 3) : prompts_.size();
         // Measure only when the prompts change.
         if (measured_ != prompts_) {
             measured_ = prompts_;
             textWidths_.clear();
             promptWidth_ = 8;
-            for (const auto& p : prompts_) {
+            for (std::size_t i = 0; i < prompts_.size(); ++i) {
+                const auto& p = prompts_[i];
                 const float t = renderer.measure(font, p.text);
                 textWidths_.push_back(t);
-                promptWidth_ += glyphWidth(renderer, p.button) +
-                                (p.pair != PadButton::Count ? glyphWidth(renderer, p.pair) + 2 : 0) +
-                                5 + t + 14;
+                if (i < maxShown) {
+                    promptWidth_ +=
+                        glyphWidth(renderer, p.button) +
+                        (p.pair != PadButton::Count ? glyphWidth(renderer, p.pair) + 2 : 0) + 5 +
+                        t + 14;
+                }
             }
             promptWidth_ -= 6;
         }
@@ -1715,20 +1745,20 @@ void Controller::draw(Renderer& renderer) const {
             x = 4;
             break;
         case NavScreen::Prompts::TopRight:
-            y = 2;
+            y = 0;
             break;
         case NavScreen::Prompts::TopLeft:
             x = 4;
-            y = 2;
+            y = 0;
             break;
         default:
             break;
         }
-        renderer.fill({x, y, width, height}, {12, 26, 28, 215});
-        frame(renderer, {x, y, width, height}, 1, {235, 245, 229, 90});
+        renderer.fill({x, y, width, height}, {12, 26, 28, 220});
+        frame(renderer, {x, y, width, height}, 1, {235, 245, 229, 95});
         float cursor = x + 8;
         const float mid = y + height / 2;
-        for (std::size_t i = 0; i < prompts_.size(); ++i) {
+        for (std::size_t i = 0; i < maxShown; ++i) {
             const auto& p = prompts_[i];
             drawGlyph(renderer, p.button, cursor, mid);
             cursor += glyphWidth(renderer, p.button);
@@ -1745,54 +1775,123 @@ void Controller::draw(Renderer& renderer) const {
     if (!help_) {
         return;
     }
-    const auto name = [&](PadButton b) {
-        return std::string(buttonName(style_, b));
+    // Visual controller diagram card: crisp geometric Vita layout + left/right columns.
+    const SDL_Color cyan{112, 236, 224, 255};
+    const SDL_Color muted{175, 195, 190, 230};
+    renderer.windowFrame({96, 62, 1088, 596});
+    renderer.text(font,
+                  style_ == PadStyle::PlayStation ? "PS VITA CONTROLS" : "CONTROLLER GUIDE",
+                  640,
+                  80,
+                  2,
+                  ivory,
+                  true);
+    renderer.text(font,
+                  classicMode_ ? "Classic Mode  |  Tap SELECT or Circle to close"
+                               : "Console Native  |  Tap SELECT or Circle to close",
+                  640,
+                  118,
+                  1,
+                  cyan,
+                  true);
+    // Center handheld silhouette (x=485..795, y=152..302).
+    const Rect body{485, 152, 310, 148};
+    renderer.fill(body, {16, 36, 42, 235});
+    frame(renderer, body, 2, {180, 210, 205, 190});
+    // L and R shoulder caps.
+    renderer.fill({505, 142, 62, 10}, cyan);
+    renderer.fill({713, 142, 62, 10}, cyan);
+    renderer.text(font, "L", 536, 139, 0.85f, teal, true);
+    renderer.text(font, "R", 744, 139, 0.85f, teal, true);
+    // Screen.
+    const Rect scr{554, 168, 172, 98};
+    renderer.fill(scr, {8, 22, 26, 255});
+    frame(renderer, scr, 1, {112, 236, 224, 160});
+    renderer.text(font, "TOUCH /", 640, 196, 0.9f, cyan, true);
+    renderer.text(font, "2-FINGER R-CLICK", 640, 218, 0.85f, muted, true);
+    // D-pad (left upper).
+    renderer.fill({513, 182, 10, 28}, ivory);
+    renderer.fill({504, 191, 28, 10}, ivory);
+    // Left stick (left lower).
+    disc(renderer, 524, 248, 13, {40, 72, 76, 255});
+    disc(renderer, 524, 248, 9, yellow);
+    // Right face buttons (right upper).
+    disc(renderer, 758, 182, 6, ivory); // Triangle
+    disc(renderer, 772, 196, 6, ivory); // Circle
+    disc(renderer, 758, 210, 6, ivory); // Cross
+    disc(renderer, 744, 196, 6, ivory); // Square
+    // Right stick (right lower).
+    disc(renderer, 756, 248, 13, {40, 72, 76, 255});
+    disc(renderer, 756, 248, 9, yellow);
+    // SELECT / START pills.
+    renderer.fill({578, 276, 48, 12}, ivory);
+    renderer.fill({654, 276, 48, 12}, ivory);
+    renderer.text(font, "SEL", 602, 274, 0.75f, teal, true);
+    renderer.text(font, "STA", 678, 274, 0.75f, teal, true);
+
+    auto section = [&](const char* title, float sx, float sy) {
+        renderer.text(font, title, sx, sy, 1, cyan);
+        renderer.fill({sx, sy + 20, 330, 1}, {112, 236, 224, 110});
     };
-    using Row = std::pair<std::string, std::string>;
-    std::vector<Row> rows;
-    const std::string select = name(PadButton::Select);
-    if (flight_) {
-        rows = {{"Left stick", "Move between rooms, crew and controls"},
-                {"Right stick", "Free cursor for fine aim (beams, doors)"},
-                {name(PadButton::Confirm), "Select/cycle crew, move, target, power"},
-                {name(PadButton::Cancel), "Move crew here / power down / disarm"},
-                {"D-pad up, right, down, left", "Weapons 1, 2, 3, 4"},
-                {name(PadButton::North), "Pause"},
-                {name(PadButton::West), "Star map"},
-                {name(PadButton::L) + " (tap / hold)  " + name(PadButton::R),
-                 "Cycle or all crew / ship upgrades"},
-                {name(PadButton::Start), "Menu"},
-                {select + " + " + name(PadButton::L) + " / " + name(PadButton::R),
-                 "Autofire / cloak"},
-                {select + " + D-pad", "Drones 1-3 / return to stations"},
-                {select + " + " + name(PadButton::West) + " / " + name(PadButton::North),
-                 "Battery / save stations"},
-                {select + " + " + name(PadButton::Confirm) + " / " + name(PadButton::Cancel),
-                 "Shift-select / deselect crew"},
-                {select + " + " + name(PadButton::Start), "Performance overlay"}};
-    } else {
-        rows = {{"D-pad / left stick", "Move between items"},
-                {"Left / right", "Adjust sliders, change column"},
-                {"Right stick", "Free cursor"},
-                {name(PadButton::Confirm), "Select (pick up and drop equipment)"},
-                {name(PadButton::Cancel), "Back / cancel"},
-                {name(PadButton::West), "Undo an upgrade level"},
-                {name(PadButton::L) + " / " + name(PadButton::R), "Previous / next tab"},
-                {select + " + " + name(PadButton::Start), "Performance overlay"}};
-    }
-#if defined(__vita__) || defined(__SWITCH__)
-    rows.push_back({"Touch screen", "Tap to click, drag to move"});
-#endif
-    rows.push_back({select + " (hold)", "This card"});
-    const float height = 92 + 28 * float(rows.size());
-    const float top = std::round(360 - height / 2);
-    renderer.windowFrame({270, top, 740, height});
-    renderer.text(font, "CONTROLS", 640, top + 22, 2, ivory, true);
-    float y = top + 72;
-    for (const auto& [left, right] : rows) {
-        renderer.text(font, left, 305, y, 1, yellow);
-        renderer.text(font, right, 625, y, 1, ivory);
-        y += 28;
-    }
+    auto row = [&](float sx, float sy, const char* key, const char* desc) {
+        renderer.text(font, key, sx, sy, 1, yellow);
+        renderer.text(font, desc, sx + 128, sy, 1, ivory);
+    };
+
+    // Left column: Left Hand (Crew, Zones, Weapons, L-Commands).
+    section("LEFT HAND  (COMBAT)", 128, 152);
+    row(128, 180, "L-Stick", "Rooms in active ship");
+    row(128, 206, "D-Pad", "Weapons 1-4 (auto-aim)");
+    row(128, 232, "L (tap)", "Cycle crew & room");
+    row(128, 258, "L + Tri / Sq", "Upgrades / Star Map");
+    row(128, 284, "L + X / O", "Stations / All Crew");
+
+    // Right column: Right Hand (Actions, Aim, Power Rail, Radial).
+    section("RIGHT HAND  (COMBAT)", 822, 152);
+    row(822, 180, "R-Stick", "Beam angle / Cursor");
+    row(822, 206, "Cross / O", "Act, cycle / Move, -Pwr");
+    row(822, 232, "Triangle", "Pause / Unpause");
+    row(822, 258, "Square", "Flip ship (Hold: Doors)");
+    row(822, 284, "R tap / hold", "Power Rail / Radial");
+
+    // Lower two columns: Special Modes & Menus.
+    section("BEAMS, DOORS & RADIAL", 128, 342);
+    row(128, 370, "Dual-Stick", "L moves, R aims beam");
+    row(128, 396, "Door Mode", "Stick toggles room doors");
+    row(128, 422, "Smart Vent", "Tri in Door Mode / Wheel");
+    row(128, 448, "Hold R+Dpad", "Drones 1-3 & Autofire");
+    row(128, 474, "Start", "Pause Menu");
+
+    section("STAR MAP, STORE & MENUS", 660, 342);
+    row(660, 370, "Map L / R", "Cycle reachable beacons");
+    row(660, 396, "Store Sq", "1-tap Quick Sell");
+    row(660, 422, "Equip Sq", "1-tap Equip / To Cargo");
+    row(660, 448, "Upgrade Tri", "+1 Reactor (Sq: Undo)");
+    row(660, 474, "Sel + Start", "FPS / RAM Perf Overlay");
+
+    // Footer tip bar.
+    renderer.fill({128, 526, 1024, 104}, {12, 28, 32, 210});
+    frame(renderer, {128, 526, 1024, 104}, 1, {235, 245, 229, 85});
+    renderer.text(font,
+                  "TIP: Zone focus colors - Ivory = Your Ship   Gold = Enemy Ship   Cyan = 1D Power Rail",
+                  640,
+                  542,
+                  1,
+                  ivory,
+                  true);
+    renderer.text(font,
+                  "Select + Cross = Multi-select crew room   |   Select + Circle = Deselect all crew",
+                  640,
+                  572,
+                  1,
+                  muted,
+                  true);
+    renderer.text(font,
+                  "Customize Auto-Pause, Confirm button (X/O), Touch & Rear Touch anytime in Options",
+                  640,
+                  600,
+                  1,
+                  cyan,
+                  true);
 }
 } // namespace ftl
