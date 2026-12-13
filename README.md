@@ -30,9 +30,11 @@ The title ID is `FTLV00001`. Settings, saves, the profile and `FTLRecomp.log` li
 
 ## Controls
 
-Use the left stick to move between targets and the right stick for precise aiming. Cross selects or drags, Circle cancels, Triangle pauses combat and Square opens the jump map. Tap Select to switch cursor modes or hold it for help. Tap or drag on the front touchscreen at any time.
+All menus use native screen-aware gamepad focus with corner brackets and contextual PlayStation button prompts. Use the D-pad or left stick to navigate menus and adjust sliders, Cross to select, Circle to go back, L/R to switch tabs or pages, and Square to undo an upgrade level.
 
-See the [full Vita controls](vita/README.md#controls) for shortcuts.
+During flight, the left stick moves between rooms, crew and HUD controls, while the D-pad arms weapons 1–4, Triangle pauses, Square opens the star map, L selects all crew, R opens upgrades and Start opens the pause menu. Hold Select for a contextual controls card or combine it with other buttons for chords (drones, autofire, cloak, battery and crew stations). The right stick acts as a free cursor for fine aiming (such as beams and individual doors), and the front touchscreen works at any time.
+
+See the [full Vita controls](vita/README.md#controls) for the complete mapping.
 
 ## Performance
 

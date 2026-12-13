@@ -30,20 +30,44 @@ The first build fetches the same pinned dependencies as the desktop build, inclu
 
 ## Controls
 
-Tap the front screen or use the left stick to select a target.
-The right stick gives fine cursor control.
-Tap Select to toggle between snap selection and free movement, or hold Select for help.
+Menus and panels use screen-aware gamepad focus with ivory corner brackets and contextual PlayStation button prompts.
+Confirmations always start on the safe option (Cancel/No), focus is remembered when backing out of menus, and gameplay hotkeys only trigger on the flight HUD.
+Use the right stick for a free precision cursor (beam aiming, individual doors) or tap and drag on the front touchscreen at any time; touch hides the focus brackets until the next D-pad or stick input.
+
+### Menus and panels
 
 | Button | Action |
 | --- | --- |
-| Cross / Circle | Click or drag / right-click |
-| Triangle / Square | Pause / jump map |
-| L / R | Select all crew / upgrades |
+| D-pad / left stick | Move focus between items; left/right adjusts sliders or changes column |
+| Cross | Select (in Equipment and Store Sell: pick up and drop) |
+| Circle | Back one layer / cancel / put carried item back |
+| L / R | Switch tabs or pages (hangar ship/layout/look, ship panels, store buy/sell, controls pages) |
+| Square | Undo a pending upgrade level |
+| Start | Resume from the pause menu |
+| Right stick | Free cursor |
+| Select (hold) | Show the controls card |
+
+### Flight HUD
+
+| Button | Action |
+| --- | --- |
+| Left stick | Move focus across rooms, enemy rooms, crew, systems, weapons, drones and HUD buttons |
+| Right stick | Free cursor for fine aim (beams, doors) |
+| Cross | Select crew in a room / target / power up (hold to drag) |
+| Circle | Move crew to focused room / power down / disarm |
 | D-pad up, right, down, left | Weapons 1–4 |
-| Start | Menu |
-| Select + Cross | Shift-click |
+| Triangle / Square | Tactical pause / star map |
+| L / R | Select all crew / ship upgrades |
+| Start | Pause menu |
+| Select (hold) | Show the controls card |
 | Select + L / R | Autofire / cloak |
-| Select + Start | Toggle frame and memory overlay |
+| Select + D-pad up, right, down | Drones 1–3 |
+| Select + D-pad left | Return crew to saved stations |
+| Select + Square / Triangle | Backup battery / save crew stations |
+| Select + Cross | Shift-click (add to selection) |
+| Select + Start | Toggle frame time and memory overlay |
+
+Desktop builds include a deterministic controller navigation suite (`tests/controller_test.py`) that exercises these flows over `--automation-json` without requiring hardware or a Vita SDK.
 
 ## Rendering and memory
 
@@ -113,6 +137,8 @@ Build `d7214d6` ran all three phases on the same physical Vita at 444/222/166 MH
 | 3 | 3,480 | 59.94 | 59.94 | 21.05 ms | 0 | 86.3 MiB | 27.2 MiB | 2.54 s | 417 ms |
 
 Phase 2 averaged 3.76 ms of simulation, 7.05 ms of drawing and 5.58 ms of presentation per frame, including the display wait. The 25.27 ms frame occurred in the first measured second. Phase 3 ended with one hull point left. Its timed window did not include the destruction sequence seen in the baseline. These figures characterize active combat in the seeded encounters, and exclude the rest of the campaign.
+
+After the controller redesign (`fd701d8`), re-running phase 2 on the same Vita with the focus brackets and prompt strip active averaged **59.94 FPS** across 3,480 frames (`3.78 ms` update, `7.35 ms` draw, `5.18 ms` present, `20.10 ms` worst frame, `0` frames over 25 ms, `83.1 MiB` heap, `27.3 MiB` textures).
 
 ### Remaining tests
 
