@@ -31,6 +31,15 @@ void Run::text(const std::string& s, float x, float y, int size, bool center, SD
 }
 
 void Run::hud(bool front) {
+    if (neoUi()) {
+        if (!front) {
+            crewHud();
+            return;
+        }
+        renderNeoBottomDeck();
+        renderArmamentWarnings();
+        return;
+    }
     if (!front) {
         crewHud();
     }
@@ -673,6 +682,9 @@ SDL_FPoint Run::systemHudPosition(int id) const {
 }
 
 Rect Run::abilityButtonRect(int id) const {
+    if (neoUi() && id >= 0 && id < 16) {
+        return computeNeoDockLayout().abilityRect[std::size_t(id)];
+    }
     const auto position = systemHudPosition(id);
     const auto* source = system(id);
     const int power = source ? std::clamp(source->power, 1, 3) : 1;
@@ -1163,6 +1175,9 @@ void Run::abilityHud(bool front) {
 }
 
 Rect Run::autofireRect() const {
+    if (neoUi()) {
+        return computeNeoDockLayout().autofire;
+    }
     const auto label = texts_.get("button_autofire", locale_);
     const float width =
         std::round(renderer_.measure(localizedFont(62, label), label, textScale(62))) + 8;
@@ -2108,22 +2123,8 @@ void Run::render() {
         v.explosion = &playerExplosionState_;
     }
     if (!event_ && !mapOpen_ && jumpTicks_ == 0) {
-        for (int id : {0, 1, 5, 13, 2, 9, 10, 11, 14, 15, 3, 4}) {
-            if (const auto* source = system(id)) {
-                const auto position = systemHudPosition(id);
-                if (Rect{position.x + 24,
-                         position.y + 8 - 8.f * source->definition.power,
-                         16,
-                         8.f * source->definition.power + 55}
-                        .contains(mouseX_, mouseY_)) {
-                    v.hoverSystem = id;
-                }
-            }
-        }
-        for (int id : {6, 7, 8, 12}) {
-            const auto position = systemHudPosition(id);
-            if (system(id) &&
-                Rect{position.x + 18, position.y + 11, 28, 28}.contains(mouseX_, mouseY_)) {
+        for (int id : {0, 1, 5, 13, 2, 9, 10, 11, 14, 15, 3, 4, 6, 7, 8, 12}) {
+            if (system(id) && systemHitRect(id).contains(mouseX_, mouseY_)) {
                 v.hoverSystem = id;
             }
         }
@@ -2465,22 +2466,23 @@ void Run::render() {
             if (userPause_ && !event_) {
                 auto& bfont = renderer_.font("fonts/JustinFont12Bold.font");
                 auto& sfont = renderer_.font("fonts/JustinFont8.font");
-                const SDL_Color gold{255, 224, 96, 255};
-                const SDL_Color bg{8, 18, 24, 224};
+                const SDL_Color gold{248, 212, 76, 255};
+                const SDL_Color well{14, 20, 24, 246};
                 const float bw = 216.f;
                 const float bx = 640.f - bw * 0.5f;
-                const float by = 508.f;
-                renderer_.neoPanel({bx, by, bw, 42.f}, bg,
-                                   {gold.r, gold.g, gold.b, Uint8(180 + 75 * pulse)}, 7.f, 1.5f);
-                renderer_.text(bfont, "PAUSED", 640.f, by + 5.f, 1.f, gold, true);
-                renderer_.text(sfont, "Triangle to resume", 640.f, by + 24.f, 1.f,
-                               {205, 225, 220, 225}, true);
+                const float by = 516.f;
+                renderer_.neoPlate({bx, by, bw, 44.f},
+                                   {gold.r, gold.g, gold.b, Uint8(195 + 60 * pulse)}, well, 6.f,
+                                   2.f, 2.f);
+                renderer_.text(bfont, "PAUSED", 640.f, by + 6.f, 1.f, gold, true);
+                renderer_.text(sfont, "Triangle to resume", 640.f, by + 26.f, 1.f,
+                               {218, 226, 214, 235}, true);
                 if (!autoPauseBanner_.empty()) {
-                    const float aw = std::round(renderer_.measure(bfont, autoPauseBanner_) + 26.f);
+                    const float aw = std::round(renderer_.measure(bfont, autoPauseBanner_) + 28.f);
                     const float ax = std::round(640.f - aw * 0.5f);
                     const float ay = by - 28.f;
-                    renderer_.neoPanel({ax, ay, aw, 24.f}, {12, 24, 30, 232}, gold, 6.f, 1.5f);
-                    renderer_.text(bfont, autoPauseBanner_, 640.f, ay + 3.f, 1.f, gold, true);
+                    renderer_.neoPlate({ax, ay, aw, 24.f}, gold, well, 5.f, 1.5f, 1.5f);
+                    renderer_.text(bfont, autoPauseBanner_, 640.f, ay + 4.f, 1.f, gold, true);
                 }
             }
         } else {

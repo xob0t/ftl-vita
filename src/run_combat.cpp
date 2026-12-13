@@ -2696,7 +2696,7 @@ bool Run::combatClick(float x, float y, bool right) {
         return true;
     }
     for (int slot = 0; slot < ship_.droneSlots; ++slot) {
-        if (Rect{systemHudPosition(4).x + 48.f + 97.f * slot, 623, 95, 39}.contains(x, y)) {
+        if (droneSlotRect(slot).contains(x, y)) {
             const int index = logicalArmamentIndex("drone", slot);
             if (index >= 0) {
                 toggleDrone(index);

@@ -1974,9 +1974,39 @@ class Run {
     bool neoUi() const {
         return options_.uiStyle == 0;
     }
+    struct NeoDockLayout {
+        Rect reactor{};
+        Rect systemsDock{};
+        Rect weaponsDock{};
+        Rect dronesDock{};
+        Rect subsysDock{};
+        std::array<Rect, 16> systemRect{};
+        std::array<Rect, 16> abilityRect{};
+        Rect teleportSend{};
+        Rect teleportReturn{};
+        Rect doorsOpen{};
+        Rect doorsClose{};
+        std::array<Rect, 4> weaponSlot{};
+        int weaponCount = 0;
+        Rect autofire{};
+        std::array<Rect, 3> droneSlot{};
+        int droneCount = 0;
+    };
+    NeoDockLayout computeNeoDockLayout() const;
+    Rect hudJumpRect() const;
+    Rect hudShipRect() const;
+    Rect crewSlotRect(std::size_t index) const;
+    Rect stationButtonRect(bool save, std::size_t crewCount) const;
+    Rect systemHitRect(int id) const;
+    Rect teleportButtonRect(bool send) const;
+    Rect doorMasterRect(bool closeAll) const;
+    Rect weaponSlotRect(int slot) const;
+    Rect droneSlotRect(int slot) const;
+    Rect subsystemBackdropRect() const;
     void renderNeoEdgeGlow();
     void renderNeoStatusHud();
     void renderNeoCrewHud();
+    void renderNeoBottomDeck();
     void renderNeoWeaponDeck(int x);
     void renderNeoEventDialog();
     void renderNeoStoreLoadout();

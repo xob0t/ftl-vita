@@ -1788,27 +1788,17 @@ void Controller::drawOverlay(Renderer& renderer) const {
     renderer.setTint(1);
     renderer.setTransform();
     auto& font = renderer.font("fonts/JustinFont12Bold.font");
-    // Neo-Tactical OLED Salvo Sync Telemetry Pill + 1-line Focus Inspector Ribbon.
-    if (flight_ && !classicMode_ && !help_ && !radialOpen_ && !doorMode_ && !beamMode_) {
-        float ribbonY = 582.f;
-        if (!salvoBanner_.empty()) {
-            const SDL_Color sCol = salvoFireReady_ ? yellow : SDL_Color{112, 236, 224, 255};
-            const float sw = renderer.measure(font, salvoBanner_) + 26.f;
-            const float sx = std::round(640.f - sw * 0.5f);
-            const float sy = 554.f;
-            renderer.neoPanel({sx, sy, sw, 24.f}, {10, 22, 28, 235}, sCol, 6.f, 1.5f);
-            renderer.text(font, salvoBanner_, 640.f, sy + 3.f, 1.f, sCol, true);
-        }
-        if (neoUi_ && focusVisible_ && hasFocusItem_ && !focusInspector_.empty()) {
-            const SDL_Color acc = activeZone_ == NavZone::EnemyShip ? SDL_Color{255, 205, 84, 235}
-                                  : activeZone_ == NavZone::PowerRail
-                                      ? SDL_Color{112, 236, 224, 235}
-                                      : SDL_Color{215, 232, 224, 210};
-            const float iw = std::min(820.f, renderer.measure(font, focusInspector_) + 26.f);
-            const float ix = std::round(640.f - iw * 0.5f);
-            renderer.neoPanel({ix, ribbonY, iw, 24.f}, {8, 18, 24, 228}, acc, 6.f, 1.5f);
-            renderer.text(font, focusInspector_, 640.f, ribbonY + 3.f, 1.f, ivory, true);
-        }
+    // FTL 2 Salvo Sync Telemetry Pill (floating cleanly above the y=608 Bottom Deck).
+    if (flight_ && !classicMode_ && !help_ && !radialOpen_ && !doorMode_ && !beamMode_ &&
+        !salvoBanner_.empty()) {
+        const SDL_Color sCol = salvoFireReady_ ? yellow : SDL_Color{112, 236, 242, 255};
+        const float sw = renderer.measure(font, salvoBanner_) + 28.f;
+        const float anchorX = enemyPresent_ ? 400.f : 640.f;
+        const float sx = std::clamp(std::round(anchorX - sw * 0.5f), 124.f, 1272.f - sw);
+        const float sy = 576.f;
+        renderer.neoPlate({sx, sy, sw, 26.f}, sCol, {14, 20, 24, 246}, 5.f, 1.5f, 1.5f);
+        renderer.text(font, salvoBanner_, sx + sw * 0.5f,
+                      std::round(sy + 13.f - float(font.height) * 0.5f), 1.f, sCol, true);
     }
     // Hold-L command strip (cross-hand: left hand holds L, right hand taps face buttons + D-pad).
     if (flight_ && !classicMode_ && lStripVisible_ && !help_) {
@@ -1924,8 +1914,10 @@ void Controller::drawOverlay(Renderer& renderer) const {
                                         : sel          ? yellow
                                         : entry.active ? SDL_Color{110, 245, 185, 255}
                                                        : SDL_Color{225, 242, 236, 240};
-                renderer.sprite(icon, {lx - iw * 0.5f, ly - 24.f, iw, ih},
-                                {0, 0, float(icon.w), float(icon.h)}, 0.f, icCol);
+                const Rect src = (icon.w == 64 && icon.h == 64)
+                                     ? Rect{17.f, 17.f, 30.f, 30.f}
+                                     : Rect{0.f, 0.f, float(icon.w), float(icon.h)};
+                renderer.sprite(icon, {lx - iw * 0.5f, ly - 24.f, iw, ih}, src, 0.f, icCol);
             }
             renderer.text(font, entry.label, lx, ly + 1.f, 1.f, col, true);
             if (!entry.badge.empty()) {
@@ -1946,15 +1938,76 @@ void Controller::drawOverlay(Renderer& renderer) const {
         renderer.neoPanel({fx, fy, fw, 24}, {8, 20, 26, 235}, {112, 236, 224, 150}, 6.f, 1.f);
         renderer.text(font, foot, cx, fy + 3, 1.f, ivory, true);
     }
-    if (!prompts_.empty() && !help_ && promptPlace_ != NavScreen::Prompts::Hidden &&
-        promptStyle_ != 2) {
+    // Unified FTL 2 Bottom Status & Prompt Footer in Flight (y = 692..716, x = 8..1272).
+    // Replaces misaligned top-right tips & floating mid-screen inspector with one crisp bar.
+    const bool useFlightFooter = neoUi_ && flight_ && !help_;
+    if (useFlightFooter) {
+        auto& sfont = renderer.font("fonts/JustinFont8.font");
+        const Rect bar{8.f, 692.f, 1264.f, 24.f};
+        const SDL_Color zoneCol = activeZone_ == NavZone::EnemyShip   ? SDL_Color{248, 212, 76, 255}
+                                  : activeZone_ == NavZone::PowerRail ? SDL_Color{112, 236, 242, 255}
+                                                                      : SDL_Color{218, 226, 214, 255};
+        renderer.neoPlate(bar, {136, 150, 148, 235}, {12, 18, 22, 248}, 4.f, 1.5f, 1.5f);
+        const float mid = bar.y + bar.h * 0.5f;
+
+        // Right side: concise, cleanly-aligned contextual prompts (max 4 in Full, 3 in Compact).
+        float promptLeft = bar.x + bar.w - 8.f;
+        if (!prompts_.empty() && promptPlace_ != NavScreen::Prompts::Hidden && promptStyle_ != 2) {
+            const std::size_t maxShown = std::min<std::size_t>(
+                prompts_.size(), promptStyle_ == 1 ? 3 : 4);
+            std::vector<float> pw(maxShown, 0.f);
+            float totalW = 0.f;
+            for (std::size_t i = 0; i < maxShown; ++i) {
+                const auto& p = prompts_[i];
+                pw[i] = renderer.measure(sfont, p.text);
+                totalW += glyphWidth(renderer, p.button) +
+                          (p.pair != PadButton::Count ? glyphWidth(renderer, p.pair) + 2.f : 0.f) +
+                          5.f + pw[i] + (i + 1 < maxShown ? 14.f : 0.f);
+            }
+            promptLeft = std::max(bar.x + 420.f, std::round(bar.x + bar.w - 10.f - totalW));
+            float cursor = promptLeft;
+            for (std::size_t i = 0; i < maxShown; ++i) {
+                const auto& p = prompts_[i];
+                drawGlyph(renderer, p.button, cursor, mid);
+                cursor += glyphWidth(renderer, p.button);
+                if (p.pair != PadButton::Count) {
+                    cursor += 2.f;
+                    drawGlyph(renderer, p.pair, cursor, mid);
+                    cursor += glyphWidth(renderer, p.pair);
+                }
+                cursor += 5.f;
+                renderer.text(sfont, p.text, cursor,
+                              std::round(mid - float(sfont.height) * 0.5f), 1.f, ivory);
+                cursor += pw[i] + 14.f;
+            }
+        }
+
+        // Left side: zone dot + 1-line Focus Inspector clipped cleanly before prompts.
+        const float leftMax = std::max(0.f, promptLeft - bar.x - 28.f);
+        if (focusVisible_ && hasFocusItem_ && !focusInspector_.empty() && leftMax > 60.f) {
+            renderer.fill({bar.x + 10.f, mid - 3.f, 6.f, 6.f}, zoneCol);
+            renderer.setClip(Rect{bar.x + 20.f, bar.y, leftMax, bar.h});
+            renderer.text(sfont, focusInspector_, bar.x + 22.f,
+                          std::round(mid - float(sfont.height) * 0.5f), 1.f, ivory);
+            renderer.setClip(std::nullopt);
+        } else if (!radialOpen_ && !doorMode_ && !beamMode_) {
+            const char* zoneName = activeZone_ == NavZone::EnemyShip   ? "ENEMY SHIP"
+                                   : activeZone_ == NavZone::PowerRail ? "POWER RAIL"
+                                                                       : "YOUR SHIP";
+            renderer.fill({bar.x + 10.f, mid - 3.f, 6.f, 6.f}, zoneCol);
+            renderer.text(sfont, zoneName, bar.x + 22.f,
+                          std::round(mid - float(sfont.height) * 0.5f), 1.f, zoneCol);
+        }
+    } else if (!prompts_.empty() && !help_ && promptPlace_ != NavScreen::Prompts::Hidden &&
+               promptStyle_ != 2) {
         const std::size_t maxShown =
             promptStyle_ == 1 ? std::min<std::size_t>(prompts_.size(), 3) : prompts_.size();
-        // Measure only when the prompts change.
-        if (measured_ != prompts_) {
+        // Measure only when the prompts or promptStyle change.
+        if (measured_ != prompts_ || measuredStyle_ != promptStyle_) {
             measured_ = prompts_;
+            measuredStyle_ = promptStyle_;
             textWidths_.clear();
-            promptWidth_ = 8;
+            promptWidth_ = 12;
             for (std::size_t i = 0; i < prompts_.size(); ++i) {
                 const auto& p = prompts_[i];
                 const float t = renderer.measure(font, p.text);
@@ -1966,33 +2019,33 @@ void Controller::drawOverlay(Renderer& renderer) const {
                         t + 14;
                 }
             }
-            promptWidth_ -= 6;
+            promptWidth_ -= 4;
         }
         const float width = promptWidth_;
         const auto& textWidths = textWidths_;
-        const float height = 22;
-        float x = 1276 - width;
-        float y = 720 - height - 2;
+        const float height = 28;
+        float x = 1272 - width;
+        float y = 712 - height;
         switch (promptPlace_) {
         case NavScreen::Prompts::BottomCenter:
             x = std::round(640 - width / 2);
             break;
         case NavScreen::Prompts::BottomLeft:
-            x = 4;
+            x = 8;
             break;
         case NavScreen::Prompts::TopRight:
-            y = 0;
+            y = 8;
             break;
         case NavScreen::Prompts::TopLeft:
-            x = 4;
-            y = 0;
+            x = 8;
+            y = 8;
             break;
         default:
             break;
         }
-        renderer.fill({x, y, width, height}, {12, 26, 28, 220});
-        frame(renderer, {x, y, width, height}, 1, {235, 245, 229, 95});
-        float cursor = x + 8;
+        renderer.neoPlate({x, y, width, height}, {136, 150, 148, 240}, {14, 20, 24, 244}, 5.f,
+                          1.5f, 1.5f);
+        float cursor = x + 10;
         const float mid = y + height / 2;
         for (std::size_t i = 0; i < maxShown; ++i) {
             const auto& p = prompts_[i];
@@ -2004,7 +2057,8 @@ void Controller::drawOverlay(Renderer& renderer) const {
                 cursor += glyphWidth(renderer, p.pair);
             }
             cursor += 5;
-            renderer.text(font, p.text, cursor, mid - float(font.height) / 2 - 1, 1, ivory);
+            renderer.text(font, p.text, cursor, std::round(mid - float(font.height) * 0.5f), 1,
+                          ivory);
             cursor += textWidths[i] + 14;
         }
     }

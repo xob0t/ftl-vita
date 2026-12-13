@@ -1278,15 +1278,8 @@ void Run::updatePointer() {
         // SystemBox::OnLoop 0x4d3ea0 / WeaponSystemBox::OnLoop 0x4d40d0 pass
         // ShipSystem::Clickable 0x7222e0, which returns bNeedsPower.
         for (int id : {0, 1, 5, 13, 2, 9, 10, 11, 14, 15, 3, 4, 6, 7, 8, 12}) {
-            if (const auto* source = system(id)) {
-                const auto position = systemHudPosition(id);
-                if (Rect{position.x + 24,
-                         position.y + 8 - 8.f * float(source->definition.power),
-                         16,
-                         8.f * float(source->definition.power) + 55}
-                        .contains(mouseX_, mouseY_)) {
-                    return !passive(id);
-                }
+            if (system(id) && systemHitRect(id).contains(mouseX_, mouseY_)) {
+                return !passive(id);
             }
         }
         // ArmamentControl::OnLoop 0x5573f0: a hovered, non-empty box while
@@ -2298,10 +2291,10 @@ void Run::cancelAim() {
 }
 
 int Run::armamentAt(float x, float y, bool drone) const {
-    const int start = int(systemHudPosition(drone ? 4 : 3).x + 32);
     const int count = drone ? ship_.droneSlots : ship_.weaponSlots;
     for (int index = 0; index < count; ++index) {
-        if (Rect{float(start + 16 + 97 * index), 623, 95, 39}.contains(x, y)) {
+        const Rect slot = drone ? droneSlotRect(index) : weaponSlotRect(index);
+        if (slot.contains(x, y)) {
             return logicalArmamentIndex(drone ? "drone" : "weapon", index);
         }
     }
@@ -2494,12 +2487,12 @@ void Run::click(float x, float y, bool right) {
         return;
     }
     if (!event_ && !mapOpen_ && jumpTicks_ == 0 && !defeated_ &&
-        (Rect{625, 22, 74, 55}.contains(x, y) || hudOptionsRect().contains(x, y) ||
+        (hudShipRect().contains(x, y) || hudOptionsRect().contains(x, y) ||
          (hudStoreAvailable() && hudStoreRect().contains(x, y)))) {
         trace.hit("HUD panel button");
-        voyageAction(Rect{625, 22, 74, 55}.contains(x, y) ? "panel:ship"
-                     : hudOptionsRect().contains(x, y)    ? "panel:pause"
-                                                          : "panel:store",
+        voyageAction(hudShipRect().contains(x, y)      ? "panel:ship"
+                     : hudOptionsRect().contains(x, y) ? "panel:pause"
+                                                       : "panel:store",
                      "click");
         return;
     }
@@ -2637,7 +2630,7 @@ void Run::click(float x, float y, bool right) {
         trace.hit(std::format("combat control (weapon aim {} -> {})", aimBefore, aiming_));
         return;
     }
-    if (!right && Rect{524, 22, 99, 50}.contains(x, y)) {
+    if (!right && hudJumpRect().contains(x, y)) {
         trace.hit("jump button (open map)");
         openMap();
         return;
@@ -2645,7 +2638,7 @@ void Run::click(float x, float y, bool right) {
     if (!right) {
         const auto living = crewRoster();
         for (std::size_t i = 0; i < living.size(); ++i) {
-            if (Rect{10, 155.f + i * 30, 86, 27}.contains(x, y)) {
+            if (crewSlotRect(i).contains(x, y)) {
                 const auto& listed = crew_[living[i]];
                 trace.hit(std::format(
                     "crew list #{} '{}'{}",
@@ -2667,44 +2660,33 @@ void Run::click(float x, float y, bool right) {
                 return;
             }
         }
-        float stationY = 154.f + living.size() * 30;
-        if (Rect{11, stationY - 4, 40, 40}.contains(x, y)) {
+        if (stationButtonRect(true, living.size()).contains(x, y)) {
             trace.hit("save stations");
             stations(true);
             return;
         }
-        if (Rect{52, stationY - 4, 40, 40}.contains(x, y)) {
+        if (stationButtonRect(false, living.size()).contains(x, y)) {
             trace.hit("return to stations");
             stations(false);
             return;
         }
     }
     for (int id : {0, 1, 5, 13, 2, 9, 10, 11, 14, 15, 3, 4}) {
-        if (const auto* source = system(id)) {
-            const auto position = systemHudPosition(id);
-            const Rect hit{position.x + 24,
-                           position.y + 8 - 8.f * source->definition.power,
-                           16,
-                           8.f * source->definition.power + 55};
-            if (hit.contains(x, y)) {
-                trace.hit(std::format("system {} power {}", id, right ? "down" : "up"));
-                power(id, !right);
-                return;
-            }
+        if (system(id) && systemHitRect(id).contains(x, y)) {
+            trace.hit(std::format("system {} power {}", id, right ? "down" : "up"));
+            power(id, !right);
+            return;
         }
     }
-    const int sx = int(systemHudPosition(3).x + 32);
     if (!right) {
         for (int id : {9, 14, 15}) {
             const auto* source = system(id);
             if (!source) {
                 continue;
             }
-            const auto position = systemHudPosition(id);
             if (id == 9) {
-                const SDL_FPoint button{position.x + 35, position.y - 36};
-                const bool send = Rect{button.x + 10, button.y + 10, 20, 20}.contains(x, y);
-                const bool receive = Rect{button.x + 10, button.y + 33, 20, 20}.contains(x, y);
+                const bool send = teleportButtonRect(true).contains(x, y);
+                const bool receive = teleportButtonRect(false).contains(x, y);
                 if (send || receive) {
                     trace.hit(send ? "teleporter send" : "teleporter return");
                     const bool locked = systemLocked(*source);
@@ -2729,7 +2711,7 @@ void Run::click(float x, float y, bool right) {
         }
     }
     for (int i = 0; i < ship_.weaponSlots; ++i) {
-        if (Rect{float(sx + 16 + 97 * i), 623, 95, 39}.contains(x, y)) {
+        if (weaponSlotRect(i).contains(x, y)) {
             const int dense = logicalArmamentIndex("weapon", i);
             trace.hit(std::format("weapon slot {} (weapon {})", i, dense));
             if (dense >= 0) {
@@ -2739,16 +2721,14 @@ void Run::click(float x, float y, bool right) {
         }
     }
     if (system(8)) {
-        const auto position = systemHudPosition(8);
-        const SDL_FPoint button{position.x + 35, position.y - 36};
-        if (Rect{button.x + 10, button.y + 10, 20, 20}.contains(x, y)) {
+        if (doorMasterRect(false).contains(x, y)) {
             trace.hit("open all doors");
             if (!right) {
                 doorControl(false);
             }
             return;
         }
-        if (Rect{button.x + 10, button.y + 33, 20, 20}.contains(x, y)) {
+        if (doorMasterRect(true).contains(x, y)) {
             trace.hit("close all doors");
             if (!right) {
                 doorControl(true);
@@ -2757,7 +2737,7 @@ void Run::click(float x, float y, bool right) {
         }
     }
     // The passive subsystem backing owns its input extent after localization.
-    if (Rect{1022, 655, 170.f + 3 * subsystemHudSpacing(), 44}.contains(x, y)) {
+    if (subsystemBackdropRect().contains(x, y)) {
         trace.hit("subsystem HUD backing (absorbs click)");
         return;
     }
@@ -4396,7 +4376,7 @@ void Run::tooltip() {
                        crewBoxHover_ >= 0;
     const bool hudButtonHover =
         panel_.empty() && !event_ && !mapOpen_ &&
-        (Rect{625, 22, 74, 55}.contains(mouseX_, mouseY_) ||
+        (hudShipRect().contains(mouseX_, mouseY_) ||
          hudOptionsRect().contains(mouseX_, mouseY_) ||
          (hudStoreAvailable() && hudStoreRect().contains(mouseX_, mouseY_)));
     if (hudButtonHover && animation_ - hoverTick_ <= 9) {
@@ -4489,7 +4469,7 @@ void Run::tooltip() {
     if (!hudTooltip.empty()) {
         value = tr(hudTooltip);
     } else if (panel_.empty() && !event_ && !mapOpen_ && jumpTicks_ == 0 && !defeated_) {
-        if (Rect{625, 22, 74, 55}.contains(mouseX_, mouseY_)) {
+        if (hudShipRect().contains(mouseX_, mouseY_)) {
 #ifdef __vita__
             value = format("ship_info", "L + Triangle");
 #else
@@ -4580,27 +4560,19 @@ void Run::tooltip() {
 #endif
     };
     for (int id : {0, 1, 5, 13, 2, 9, 10, 11, 14, 15, 3, 4, 6, 7, 8, 12}) {
-        if (const auto* source = system(id)) {
-            const auto position = systemHudPosition(id);
-            if (Rect{position.x + 24,
-                     position.y + 8 - 8.f * source->definition.power,
-                     16,
-                     8.f * source->definition.power + 55}
-                    .contains(mouseX_, mouseY_)) {
-                systemTip(*source);
-                break;
-            }
+        if (const auto* source = system(id); source && systemHitRect(id).contains(mouseX_, mouseY_)) {
+            systemTip(*source);
+            break;
         }
     }
-    float sy = 154.f + living.size() * 30;
-    if (Rect{11, sy - 4, 40, 40}.contains(mouseX_, mouseY_)) {
+    if (stationButtonRect(true, living.size()).contains(mouseX_, mouseY_)) {
 #ifdef __vita__
         value = format("save_stations_tooltip", "Hold R Radial");
 #else
         value = format("save_stations_tooltip", "/");
 #endif
     }
-    if (Rect{52, sy - 4, 40, 40}.contains(mouseX_, mouseY_)) {
+    if (stationButtonRect(false, living.size()).contains(mouseX_, mouseY_)) {
 #ifdef __vita__
         value = format("ret_stations_tooltip", "Hold L + Cross");
 #else

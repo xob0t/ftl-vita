@@ -338,6 +338,7 @@ private:
     // Drawing state captured from the last update.
     std::vector<Prompt> prompts_;
     mutable std::vector<Prompt> measured_;
+    mutable int measuredStyle_ = -1;
     mutable std::vector<float> textWidths_;
     mutable float promptWidth_ = 0;
     NavScreen::Prompts promptPlace_ = NavScreen::Prompts::BottomRight;

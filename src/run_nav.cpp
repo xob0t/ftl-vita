@@ -357,29 +357,22 @@ void Run::flightNavigation(NavScreen& screen) const {
         }
     }
     for (std::size_t i = 0; i < living.size(); ++i) {
-        auto& item = add(screen, "crew:" + std::to_string(i), {10, 155.f + float(i) * 30, 86, 27});
+        auto& item = add(screen, "crew:" + std::to_string(i), crewSlotRect(i));
         item.zone = NavZone::Hud;
         item.label = "Select";
         item.focusAfterConfirm = crewRoomId(crew_[living[i]]);
     }
-    const float stationY = 154.f + float(living.size()) * 30;
     {
-        auto& save = add(screen, "stations:save", {11, stationY - 4, 40, 40});
+        auto& save = add(screen, "stations:save", stationButtonRect(true, living.size()));
         save.zone = NavZone::Hud;
         save.label = "Save stations";
-        auto& ret = add(screen, "stations:return", {52, stationY - 4, 40, 40});
+        auto& ret = add(screen, "stations:return", stationButtonRect(false, living.size()));
         ret.zone = NavZone::Hud;
         ret.label = "Return to stations";
     }
     for (int id : {0, 1, 5, 13, 2, 9, 10, 11, 14, 15, 3, 4}) {
         if (const auto* source = system(id)) {
-            const auto position = systemHudPosition(id);
-            auto& value = add(screen,
-                              "system:" + std::to_string(id),
-                              {position.x + 24,
-                               position.y + 8 - 8.f * source->definition.power,
-                               16,
-                               8.f * source->definition.power + 55},
+            auto& value = add(screen, "system:" + std::to_string(id), systemHitRect(id),
                               NavItem::RightClick);
             value.zone = NavZone::PowerRail;
             value.label = "Power up";
@@ -414,22 +407,23 @@ void Run::flightNavigation(NavScreen& screen) const {
             ab.label = "Activate";
         }
     }
-    for (const auto& [id, first, second, firstLabel, secondLabel] :
-         {std::tuple{9, "teleport:send", "teleport:return", "Teleport", "Recall"},
-          std::tuple{8, "doors:close", "doors:open", "Close doors", "Open doors"}}) {
-        if (system(id)) {
-            const auto position = systemHudPosition(id);
-            const SDL_FPoint button{position.x + 35, position.y - 36};
-            auto& a = add(screen, first, {button.x + 10, button.y + 10, 20, 20});
-            a.zone = NavZone::PowerRail;
-            a.label = firstLabel;
-            auto& b = add(screen, second, {button.x + 10, button.y + 33, 20, 20});
-            b.zone = NavZone::PowerRail;
-            b.label = secondLabel;
-        }
+    if (system(9)) {
+        auto& a = add(screen, "teleport:send", teleportButtonRect(true));
+        a.zone = NavZone::PowerRail;
+        a.label = "Teleport";
+        auto& b = add(screen, "teleport:return", teleportButtonRect(false));
+        b.zone = NavZone::PowerRail;
+        b.label = "Recall";
+    }
+    if (system(8)) {
+        auto& openBtn = add(screen, "doors:open", doorMasterRect(false));
+        openBtn.zone = NavZone::PowerRail;
+        openBtn.label = "Open doors";
+        auto& closeBtn = add(screen, "doors:close", doorMasterRect(true));
+        closeBtn.zone = NavZone::PowerRail;
+        closeBtn.label = "Close doors";
     }
     if (system(3)) {
-        const int sx = int(systemHudPosition(3).x + 32);
         for (int i = 0; i < ship_.weaponSlots; ++i) {
             const int dense = logicalArmamentIndex("weapon", i);
             const bool equipped = dense >= 0 && dense < int(weaponPower_.size());
@@ -437,7 +431,7 @@ void Run::flightNavigation(NavScreen& screen) const {
             const bool aimed = equipped && aiming_ == dense;
             auto& value = add(screen,
                               "weapon:" + std::to_string(i),
-                              {float(sx + 16 + 97 * i), 623, 95, 39},
+                              weaponSlotRect(i),
                               equipped ? NavItem::RightClick : NavItem::NoConfirm);
             value.zone = NavZone::PowerRail;
             value.label = !equipped ? ""
@@ -480,7 +474,7 @@ void Run::flightNavigation(NavScreen& screen) const {
         for (int slot = 0; slot < ship_.droneSlots; ++slot) {
             auto& value = add(screen,
                               "drone:" + std::to_string(slot),
-                              {systemHudPosition(4).x + 48.f + 97.f * slot, 623, 95, 39},
+                              droneSlotRect(slot),
                               NavItem::RightClick);
             value.zone = NavZone::PowerRail;
             value.label = "Toggle";
@@ -488,12 +482,12 @@ void Run::flightNavigation(NavScreen& screen) const {
         }
     }
     if (canOpenMap()) {
-        auto& j = add(screen, "hud:jump", {524, 22, 99, 50});
+        auto& j = add(screen, "hud:jump", hudJumpRect());
         j.zone = NavZone::Hud;
         j.label = "Star map";
     }
     if (shipButtonActive()) {
-        auto& s = add(screen, "hud:ship", {625, 22, 74, 55});
+        auto& s = add(screen, "hud:ship", hudShipRect());
         s.zone = NavZone::Hud;
         s.label = "Ship";
     }
