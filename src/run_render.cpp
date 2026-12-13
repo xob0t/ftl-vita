@@ -63,6 +63,10 @@ void Run::hud(bool front) {
 }
 
 void Run::shipStatusHud() {
+    if (neoUi()) {
+        renderNeoStatusHud();
+        return;
+    }
     auto status = [&](const char* n, float x, float y) {
         renderer_.draw(std::string("img/statusUI/") + n + ".png", x, y);
     };
@@ -344,6 +348,9 @@ void Run::advanceHudUi(std::uint32_t ticks) {
 }
 
 void Run::resourceHud() {
+    if (neoUi()) {
+        return;
+    }
     auto status = [&](const char* n, float x, float y) {
         renderer_.draw(std::string("img/statusUI/") + n + ".png", x, y);
     };
@@ -492,6 +499,10 @@ void Run::resourceHud() {
 }
 
 void Run::crewHud() {
+    if (neoUi()) {
+        renderNeoCrewHud();
+        return;
+    }
     const auto living = crewRoster();
     for (std::size_t i = 0; i < living.size(); ++i) {
         auto& c = crew_[living[i]];
@@ -1207,6 +1218,12 @@ void Run::armamentLabels(const EquipmentDefinition& blueprint,
 }
 
 void Run::weaponHud(int x, ArmamentPass pass) {
+    if (neoUi()) {
+        if (pass == ArmamentPass::Body) {
+            renderNeoWeaponDeck(x);
+        }
+        return;
+    }
     if (pass == ArmamentPass::Body) {
         auto& holder =
             renderer_.image("img/box_weapons_bottom" + std::to_string(ship_.weaponSlots) + ".png");
@@ -1707,6 +1724,10 @@ void Run::drawRewardEntries(const nlohmann::json& entries, float left, float top
 }
 
 void Run::eventDialog() {
+    if (neoUi()) {
+        renderNeoEventDialog();
+        return;
+    }
     const float offset = enemy_.present ? -150.f : 0.f;
     const auto rewards = eventRewardEntries();
     // MeasureResources 0x4ebaf0: width is the final n5, or the bare resource
@@ -2440,44 +2461,70 @@ void Run::render() {
     hud(false);
     if ((userPause_ || event_) && jumpTicks_ == 0 && arrivalTicks_ == 0) {
         const float pulse = std::lerp(previousPauseBlink_, pauseBlink_, uiAlpha_) / .75f;
+        if (neoUi()) {
+            if (userPause_ && !event_) {
+                auto& bfont = renderer_.font("fonts/JustinFont12Bold.font");
+                auto& sfont = renderer_.font("fonts/JustinFont8.font");
+                const SDL_Color gold{255, 224, 96, 255};
+                const SDL_Color bg{8, 18, 24, 224};
+                const float bw = 216.f;
+                const float bx = 640.f - bw * 0.5f;
+                const float by = 508.f;
+                renderer_.neoPanel({bx, by, bw, 42.f}, bg,
+                                   {gold.r, gold.g, gold.b, Uint8(180 + 75 * pulse)}, 7.f, 1.5f);
+                renderer_.text(bfont, "PAUSED", 640.f, by + 5.f, 1.f, gold, true);
+                renderer_.text(sfont, "Triangle to resume", 640.f, by + 24.f, 1.f,
+                               {205, 225, 220, 225}, true);
+                if (!autoPauseBanner_.empty()) {
+                    const float aw = std::round(renderer_.measure(bfont, autoPauseBanner_) + 26.f);
+                    const float ax = std::round(640.f - aw * 0.5f);
+                    const float ay = by - 28.f;
+                    renderer_.neoPanel({ax, ay, aw, 24.f}, {12, 24, 30, 232}, gold, 6.f, 1.5f);
+                    renderer_.text(bfont, autoPauseBanner_, 640.f, ay + 3.f, 1.f, gold, true);
+                }
+            }
+        } else {
 #ifdef __vita__
-        if (userPause_ && !event_) {
-            renderer_.fill({490, 535, 300, 68}, {8, 20, 24, 185});
-            const SDL_Color border{235, 245, 229, 110};
-            renderer_.fill({490, 535, 300, 1}, border);
-            renderer_.fill({490, 602, 300, 1}, border);
-            renderer_.fill({490, 535, 1, 68}, border);
-            renderer_.fill({789, 535, 1, 68}, border);
-        }
+            if (userPause_ && !event_) {
+                renderer_.fill({490, 535, 300, 68}, {8, 20, 24, 185});
+                const SDL_Color border{235, 245, 229, 110};
+                renderer_.fill({490, 535, 300, 1}, border);
+                renderer_.fill({490, 602, 300, 1}, border);
+                renderer_.fill({490, 535, 1, 68}, border);
+                renderer_.fill({789, 535, 1, 68}, border);
+            }
 #endif
-        for (const auto& [image, alpha] : std::array<std::pair<const char*, float>, 2>{
-                 {{"img/Text_pause1.png", 1.f}, {"img/Text_pause2.png", pulse}}}) {
-            auto& art = renderer_.image(image);
-            renderer_.draw(image, 640.f - float(art.w) / 2.f, 558.f - float(art.h) / 2.f, 1, alpha);
-        }
-        auto message = texts_.get("paused_text", locale_);
-        std::size_t token = 0;
-        while ((token = message.find("\\1", token)) != std::string::npos) {
-            message.replace(token, 2, pauseKeyName_);
-            token += pauseKeyName_.size();
-        }
-        float lineY = 580;
-        for (const auto& line : wrappedText(5, message, 1280)) {
-            text(line, 640, lineY, 5, true, {255, 255, 255, Uint8(255 * (.6f + .3f * pulse))});
-            lineY += textLineHeight(5, message);
-        }
-        if (userPause_ && !autoPauseBanner_.empty()) {
-            auto& bfont = renderer_.font("fonts/JustinFont12Bold.font");
-            const float bw = std::round(renderer_.measure(bfont, autoPauseBanner_) + 24.f);
-            const float bx = std::round(640.f - bw * 0.5f);
-            const float by = 506.f;
-            renderer_.fill({bx, by, bw, 24}, {12, 26, 30, 225});
-            const SDL_Color gold{255, 225, 96, 235};
-            renderer_.fill({bx, by, bw, 2}, gold);
-            renderer_.fill({bx, by + 22, bw, 2}, gold);
-            renderer_.fill({bx, by, 2, 24}, gold);
-            renderer_.fill({bx + bw - 2, by, 2, 24}, gold);
-            renderer_.text(bfont, autoPauseBanner_, 640.f, by + 3.f, 1.f, gold, true);
+            for (const auto& [image, alpha] : std::array<std::pair<const char*, float>, 2>{
+                     {{"img/Text_pause1.png", 1.f}, {"img/Text_pause2.png", pulse}}}) {
+                auto& art = renderer_.image(image);
+                renderer_.draw(image, 640.f - float(art.w) / 2.f, 558.f - float(art.h) / 2.f, 1,
+                               alpha);
+            }
+            auto message = texts_.get("paused_text", locale_);
+            std::size_t token = 0;
+            while ((token = message.find("\\1", token)) != std::string::npos) {
+                message.replace(token, 2, pauseKeyName_);
+                token += pauseKeyName_.size();
+            }
+            float lineY = 580;
+            for (const auto& line : wrappedText(5, message, 1280)) {
+                text(line, 640, lineY, 5, true,
+                     {255, 255, 255, Uint8(255 * (.6f + .3f * pulse))});
+                lineY += textLineHeight(5, message);
+            }
+            if (userPause_ && !autoPauseBanner_.empty()) {
+                auto& bfont = renderer_.font("fonts/JustinFont12Bold.font");
+                const float bw = std::round(renderer_.measure(bfont, autoPauseBanner_) + 24.f);
+                const float bx = std::round(640.f - bw * 0.5f);
+                const float by = 506.f;
+                renderer_.fill({bx, by, bw, 24}, {12, 26, 30, 225});
+                const SDL_Color gold{255, 225, 96, 235};
+                renderer_.fill({bx, by, bw, 2}, gold);
+                renderer_.fill({bx, by + 22, bw, 2}, gold);
+                renderer_.fill({bx, by, 2, 24}, gold);
+                renderer_.fill({bx + bw - 2, by, 2, 24}, gold);
+                renderer_.text(bfont, autoPauseBanner_, 640.f, by + 3.f, 1.f, gold, true);
+            }
         }
     }
     // CommandGui::RenderStatic0x520a70 renders SpaceStatus after scenery,
@@ -2492,6 +2539,9 @@ void Run::render() {
         renderer_.setTint(1);
     }
     shipStatusHud();
+    if (neoUi() && !externalModal_ && !defeated_ && !mapOpen_ && !event_ && panel_.empty()) {
+        renderNeoEdgeGlow();
+    }
     renderEnvironmentFlash();
     renderer_.setTint(1);
     if (!externalModal_) {

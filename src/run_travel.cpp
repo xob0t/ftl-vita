@@ -1503,6 +1503,7 @@ void Run::travelMap() {
             }
         }
     }
+    renderPursuitPlanner();
     if (campaign_.active && !campaign_.path.empty()) {
         const auto& beacon = graph_.beacons()[campaign_.path[campaign_.position]];
         auto& icon = renderer_.image("img/map/map_icon_boss.png");

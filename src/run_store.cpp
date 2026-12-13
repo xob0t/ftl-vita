@@ -1244,6 +1244,9 @@ void Run::storeRender() {
             y += textLineHeight(12, capacityTooltip);
         }
     }
+    if (neoUi()) {
+        renderNeoStoreLoadout();
+    }
     if (pendingStoreOffer_ >= 0) {
         const auto& offer =
             stores_.at(graph_.current()).at(static_cast<std::size_t>(pendingStoreOffer_));

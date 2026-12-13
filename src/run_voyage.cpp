@@ -2528,6 +2528,7 @@ void Run::voyageRender() {
                      {25, 49, 51, 255});
             }
             renderPauseMenuStatus();
+            renderPauseVitaTelemetry();
         }
         if (panel_.starts_with("pause_confirm:")) {
             renderer_.setTint(1);
