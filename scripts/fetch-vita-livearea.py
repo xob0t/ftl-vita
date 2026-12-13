@@ -105,15 +105,34 @@ def save_vita_png8(img: Image.Image, path: Path, preserve_alpha: bool = False) -
     path.parent.mkdir(parents=True, exist_ok=True)
     if preserve_alpha:
         rgba = img.convert("RGBA")
+        # Threshold very faint blur tails to exact zero alpha so FASTOCTREE keeps
+        # a dedicated fully transparent palette entry (alpha == 0) with no box halo.
+        px = rgba.load()
+        w, h = rgba.size
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if a < 8:
+                    px[x, y] = (0, 0, 0, 0)
         quant = rgba.quantize(
-            colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.FLOYDSTEINBERG
+            colors=255, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE
         )
+        # Ensure the palette index used at transparent pixels has exact alpha 0.
+        trns = bytearray(quant.info.get("transparency", b"\xff" * 256))
+        if len(trns) < 256:
+            trns.extend(b"\xff" * (256 - len(trns)))
+        qpx = quant.load()
+        for y in range(h):
+            for x in range(w):
+                if px[x, y][3] == 0:
+                    trns[qpx[x, y]] = 0
+        quant.save(path, format="PNG", optimize=True, transparency=bytes(trns))
     else:
         rgb = img.convert("RGB")
         quant = rgb.quantize(
             colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG
         )
-    quant.save(path, format="PNG", optimize=True)
+        quant.save(path, format="PNG", optimize=True)
 
 
 def build_from_steam_art(hero_path: Path, logo_path: Path, out_dir: Path) -> None:
@@ -142,56 +161,15 @@ def build_from_steam_art(hero_path: Path, logo_path: Path, out_dir: Path) -> Non
     bg = ImageEnhance.Contrast(bg.convert("RGB")).enhance(1.08).convert("RGBA")
     save_vita_png8(bg, out_dir / "livearea" / "contents" / "bg.png", preserve_alpha=False)
 
-    # 3. livearea/contents/startup.png (280x158) — Chamfered Neo-Tactical Start Gate
-    # Keep logo cleanly above the bottom ~42px where Vita overlays the green Start pill.
+    # 3. livearea/contents/startup.png (280x158) — Transparent Official FTL Logo
+    # Pure transparent background with the crisp official FTL Advanced Edition logo
+    # floating cleanly above Vita's bottom-center Start button (no box or heavy halo).
     sw, sh = 280, 158
-    chamfer = 14
-    poly = [
-        (chamfer, 0),
-        (sw - 1 - chamfer, 0),
-        (sw - 1, chamfer),
-        (sw - 1, sh - 1 - chamfer),
-        (sw - 1 - chamfer, sh - 1),
-        (chamfer, sh - 1),
-        (0, sh - 1 - chamfer),
-        (0, chamfer),
-    ]
-    inner_poly = [
-        (chamfer + 3, 4),
-        (sw - 5 - chamfer, 4),
-        (sw - 5, chamfer + 3),
-        (sw - 5, sh - 5 - chamfer),
-        (sw - 5 - chamfer, sh - 5),
-        (chamfer + 3, sh - 5),
-        (4, sh - 5 - chamfer),
-        (4, chamfer + 3),
-    ]
-
-    # Sample starry space texture from the right side of library_hero.jpg for the gate.
-    st_x0 = int(hero.width * 0.42)
-    st_w = int(round(hero.height * (sw / float(sh))))
-    st_crop = hero.crop((st_x0, 0, min(hero.width, st_x0 + st_w), hero.height)).resize(
-        (sw, sh), Image.Resampling.LANCZOS
-    )
-    st_crop = ImageEnhance.Brightness(st_crop.convert("RGB")).enhance(0.55).convert("RGBA")
-    tint = Image.new("RGBA", (sw, sh), (8, 16, 30, 145))
-    st_crop.alpha_composite(tint)
-
-    mask = Image.new("L", (sw, sh), 0)
-    ImageDraw.Draw(mask).polygon(poly, fill=255)
     startup = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
-    startup.paste(st_crop, (0, 0), mask)
-
-    draw = ImageDraw.Draw(startup)
-    draw.polygon(poly, outline=(220, 232, 242, 235))
-    # Crisp 2px outer chamfer frame + subtle teal inner rail.
-    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-        shifted = [(px + dx, py + dy) for px, py in poly]
-        draw.polygon(shifted, outline=(210, 224, 236, 180))
-    draw.polygon(inner_poly, outline=(88, 178, 210, 140))
-
-    # Official FTL logo centered cleanly in the upper portion (above Vita's Start pill).
-    composite_logo(startup, logo, target_w=172, cx=sw // 2, cy=62, shadow_alpha=0.80, shadow_radius=5.0)
+    scale = 236.0 / float(logo.width)
+    th = max(1, int(round(logo.height * scale)))
+    resized_logo = logo.resize((236, th), Image.Resampling.LANCZOS)
+    startup.alpha_composite(resized_logo, ((sw - 236) // 2, 66 - th // 2))
     save_vita_png8(startup, out_dir / "livearea" / "contents" / "startup.png", preserve_alpha=True)
 
 
