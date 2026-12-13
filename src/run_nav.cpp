@@ -34,12 +34,73 @@ void Run::flightNavigation(NavScreen& screen) const {
     screen.startOpensPause = true;
     screen.back = {NavBack::Kind::RightClick, {}};
     const bool armed = aiming_ >= 0 || !abilityAim_.empty();
-    const bool crewSelected = std::ranges::any_of(crew_, [](const auto& member) {
-        return member.selected && !member.intruder && member.health > 0;
+    const bool playerCrewSelected = std::ranges::any_of(crew_, [](const auto& member) {
+        return member.selected && !member.intruder && member.health > 0 && !member.dead &&
+               !member.dying && !member.controlled;
     });
-    // Rooms: Cross selects the crew inside (a selection box over the room),
-    // or targets it while a weapon or ability is armed; Circle moves the
-    // selected crew there.
+    const bool boarderSelected =
+        enemy_.present && std::ranges::any_of(crew_, [](const auto& member) {
+            return member.selected && member.intruder && member.boardPositionValid &&
+                   member.health > 0 && !member.dead && !member.dying && !member.controlled;
+        });
+    const auto living = crewRoster();
+    std::vector<std::size_t> selectable;
+    for (const auto idx : living) {
+        const auto& c = crew_[idx];
+        if (c.health > 0 && !c.dead && !c.dying && !c.controlled) {
+            selectable.push_back(idx);
+        }
+    }
+    const auto crewRoomId = [&](const RunCrew& member) -> std::string {
+        if (member.intruder) {
+            if (enemy_.present && member.boardPositionValid && member.boardRoom >= 0) {
+                return "enemy:" + std::to_string(member.boardRoom);
+            }
+            return {};
+        }
+        return member.room >= 0 ? "room:" + std::to_string(member.room) : std::string{};
+    };
+    if (!selectable.empty()) {
+        int selectedPos = -1;
+        int selectedCount = 0;
+        for (std::size_t i = 0; i < selectable.size(); ++i) {
+            if (crew_[selectable[i]].selected) {
+                selectedPos = int(i);
+                ++selectedCount;
+            }
+        }
+        const std::size_t nextIdx =
+            selectedCount == 1 ? selectable[(std::size_t(selectedPos) + 1) % selectable.size()]
+                               : selectable.front();
+        screen.nextCrewFocus = crewRoomId(crew_[nextIdx]);
+    }
+    std::vector<std::size_t> selectedAll;
+    for (const auto idx : selectable) {
+        if (crew_[idx].selected) {
+            selectedAll.push_back(idx);
+        }
+    }
+    const auto roomCrewLabel = [&](const std::vector<std::size_t>& inRoom,
+                                   bool anySelectedOnShip,
+                                   std::uint16_t& flags) -> const char* {
+        if (!inRoom.empty()) {
+            if (inRoom.size() > 1 &&
+                (selectedAll == inRoom ||
+                 (selectedAll.size() == 1 &&
+                  std::ranges::find(inRoom, selectedAll.front()) != inRoom.end()))) {
+                return "Cycle crew";
+            }
+            return "Select crew";
+        }
+        if (anySelectedOnShip) {
+            return "Move crew";
+        }
+        flags |= NavItem::NoConfirm;
+        return "";
+    };
+    // Rooms: Cross selects/cycles crew in the room (or moves selected crew
+    // into an empty room), or targets it while a weapon or ability is armed;
+    // Circle moves selected crew there or disarms.
     for (const auto& r : ship_.rooms) {
         const Rect rect{playerX() + ship_.horizontalShift + r.x,
                         170.f + ship_.verticalShift + r.y,
@@ -47,13 +108,18 @@ void Run::flightNavigation(NavScreen& screen) const {
                         float(r.h)};
         auto& room = add(screen, "room:" + std::to_string(r.id), rect, NavItem::RightClick);
         if (!armed) {
-            room.press = {rect.x + 3, rect.y + 3};
-            room.release = {rect.x + rect.w - 3, rect.y + rect.h - 3};
-            room.label = "Select crew";
+            std::vector<std::size_t> inRoom;
+            for (const auto idx : selectable) {
+                if (!crew_[idx].intruder && crew_[idx].room == r.id) {
+                    inRoom.push_back(idx);
+                }
+            }
+            room.confirmTarget = "pad_room:" + std::to_string(r.id);
+            room.label = roomCrewLabel(inRoom, playerCrewSelected, room.flags);
         } else {
             room.label = "Target";
         }
-        room.secondaryLabel = armed ? "Disarm" : crewSelected ? "Move crew" : "";
+        room.secondaryLabel = armed ? "Disarm" : playerCrewSelected ? "Move crew" : "";
     }
     if (enemy_.present) {
         for (const auto& r : enemy_.ship.rooms) {
@@ -61,14 +127,26 @@ void Run::flightNavigation(NavScreen& screen) const {
                              "enemy:" + std::to_string(r.id),
                              {enemyOriginX() + r.x, enemyOriginY() + r.y, float(r.w), float(r.h)},
                              NavItem::RightClick);
-            room.label = armed ? "Target" : "Select";
-            room.secondaryLabel = armed ? "Disarm" : "";
+            if (!armed) {
+                std::vector<std::size_t> inRoom;
+                for (const auto idx : selectable) {
+                    if (crew_[idx].intruder && crew_[idx].boardPositionValid &&
+                        crew_[idx].boardRoom == r.id) {
+                        inRoom.push_back(idx);
+                    }
+                }
+                room.confirmTarget = "pad_enemy_room:" + std::to_string(r.id);
+                room.label = roomCrewLabel(inRoom, boarderSelected, room.flags);
+            } else {
+                room.label = "Target";
+            }
+            room.secondaryLabel = armed ? "Disarm" : boarderSelected ? "Move crew" : "";
         }
     }
-    const auto living = crewRoster();
     for (std::size_t i = 0; i < living.size(); ++i) {
-        add(screen, "crew:" + std::to_string(i), {10, 155.f + float(i) * 30, 86, 27}).label =
-            "Select";
+        auto& item = add(screen, "crew:" + std::to_string(i), {10, 155.f + float(i) * 30, 86, 27});
+        item.label = "Select";
+        item.focusAfterConfirm = crewRoomId(crew_[living[i]]);
     }
     const float stationY = 154.f + float(living.size()) * 30;
     add(screen, "stations:save", {11, stationY - 4, 40, 40}).label = "Save stations";

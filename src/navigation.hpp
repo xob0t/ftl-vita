@@ -40,6 +40,11 @@ struct NavItem {
     // Short prompt texts; empty uses the screen default.
     const char* label = "";
     const char* secondaryLabel = "";
+    // Optional semantic target invoked by Cross instead of a raw pointer
+    // click/drag ("click" normally, "shift" when Select/Shift is held).
+    std::string confirmTarget;
+    // Optional item ID to focus after confirming when Shift is not held.
+    std::string focusAfterConfirm;
 
     bool has(Flag flag) const {
         return (flags & flag) != 0;
@@ -79,6 +84,8 @@ struct NavScreen {
     std::string tabPrevious;
     std::string tabNext;
     std::string tabLabel;
+    // Flight HUD: focus target (room or enemy room) for the next crew cycle.
+    std::string nextCrewFocus;
     // The combat HUD: D-pad fires weapon shortcuts, face buttons and
     // shoulders are gameplay hotkeys, the left stick moves between rooms.
     bool flight = false;

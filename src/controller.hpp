@@ -198,11 +198,16 @@ private:
     bool directionLocked_ = false;
     // Cross press bookkeeping.
     bool confirmHeld_ = false;
+    bool pressShift_ = false;
     std::string pressScreen_;
     std::string pressItem_;
+    std::string pressFocusAfter_;
     bool carryPending_ = false;
     bool carrying_ = false;
     std::string carrySource_;
+    // L button on flight HUD: tap cycles crew, hold selects all crew.
+    double lHeld_ = -1;
+    bool lAllFired_ = false;
     // Select: hold for help, chord with other buttons.
     double selectHeld_ = -1;
     bool chorded_ = false;

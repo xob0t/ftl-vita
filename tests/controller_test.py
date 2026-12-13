@@ -417,26 +417,67 @@ def test_flight_hotkeys_and_rooms(game):
     game.tap("cross", settle=3)
     weapons = game.state()["combat"]
     check(weapons["aiming_weapon"] == -1, "targeting left the weapon armed")
-    # Triangle pauses, L selects all crew.
+    # Triangle pauses; tap L cycles individual crew and jumps focus to their room;
+    # hold L selects all crew.
     paused = game.state()["user_pause"]
     game.tap("triangle", settle=2)
     check(game.state()["user_pause"] != paused, "triangle did not toggle pause")
     game.tap("l", settle=2)
-    check(all(c["selected"] for c in game.state()["crew"]), "L did not select all crew")
+    selected_idx = [i for i, c in enumerate(game.state()["crew"]) if c["selected"]]
+    check(selected_idx == [0], f"first L tap selected {selected_idx}")
+    check(game.focus() == f"room:{game.state()['crew'][0]['room']}",
+          f"L tap did not focus crew 0's room: {game.focus()}")
+    game.tap("l", settle=2)
+    selected_idx = [i for i, c in enumerate(game.state()["crew"]) if c["selected"]]
+    check(selected_idx == [1], f"second L tap selected {selected_idx}")
+    check(game.focus() == f"room:{game.state()['crew'][1]['room']}",
+          f"second L tap did not focus crew 1's room: {game.focus()}")
+    # Hold L for >= 0.28s selects all crew.
+    game.hold(["l"], frames=20)
+    game.release(["l"], frames=2)
+    check(all(c["selected"] for c in game.state()["crew"]), "holding L did not select all crew")
     # Circle on a room moves the selected crew there.
-    game.go("room:" + str(game.state()["crew"][0]["room"]))
     rooms = [i["id"] for i in game.navigation()["items"] if i["id"].startswith("room:")]
-    target = next(r for r in rooms if r != game.focus())
-    game.go(target)
+    occupied = {f"room:{c['room']}" for c in game.state()["crew"]}
+    empty_room = next(r for r in rooms if r not in occupied)
+    game.go(empty_room)
     game.tap("circle", settle=2)
     targets = {c["target_room"] for c in game.state()["crew"]}
-    check(int(target.split(":")[1]) in targets, f"circle did not order crew to {target}")
-    # Cross on a room selects the crew standing in it.
-    room = game.state()["crew"][1]["room"]
-    game.go(f"room:{room}")
+    check(int(empty_room.split(":")[1]) in targets, f"circle did not order crew to {empty_room}")
+    # Cross on an empty room while crew are selected also moves them instead of deselecting.
+    other_empty = next(r for r in rooms if r not in occupied and r != empty_room)
+    game.go(other_empty)
+    check("Move crew" in game.controller()["prompts"], game.controller()["prompts"])
+    game.tap("cross", settle=2)
+    check(all(c["selected"] for c in game.state()["crew"]),
+          "Cross on empty room cleared crew selection")
+    targets = {c["target_room"] for c in game.state()["crew"]}
+    check(int(other_empty.split(":")[1]) in targets,
+          f"Cross on empty room did not move crew to {other_empty}")
+    # Select + Circle deselects all crew.
+    game.hold(["select"], frames=1)
+    game.hold(["select", "circle"], frames=2)
+    game.release(["select", "circle"], frames=2)
+    check(not any(c["selected"] for c in game.state()["crew"]),
+          "Select + Circle did not deselect crew")
+    # Cross on a room with crew selects them; Select + Cross adds another room's crew.
+    room1 = game.state()["crew"][1]["room"]
+    room2 = game.state()["crew"][2]["room"]
+    game.go(f"room:{room1}")
     game.tap("cross", settle=2)
     selected = [c["room"] for c in game.state()["crew"] if c["selected"]]
-    check(selected and all(r == room for r in selected), f"room select picked {selected}")
+    check(selected == [room1], f"room select picked {selected}")
+    game.go(f"room:{room2}")
+    game.hold(["select"], frames=1)
+    game.hold(["select", "cross"], frames=2)
+    game.release(["select", "cross"], frames=2)
+    selected = sorted(c["room"] for c in game.state()["crew"] if c["selected"])
+    check(selected == sorted([room1, room2]), f"Select + Cross picked {selected}")
+    # Selecting a crew member from the sidebar jumps focus to their room.
+    game.go("crew:0")
+    game.tap("cross", settle=2)
+    check(game.focus() == f"room:{game.state()['crew'][0]['room']}",
+          f"sidebar select did not jump focus to room: {game.focus()}")
 
 
 def test_free_cursor_and_return_to_focus(game):
@@ -720,6 +761,91 @@ def test_map_jump(game):
     check(not state["map_open"] or state["jump_ticks_remaining"] > 0, "Cross did not jump")
 
 
+def test_crew_multi_room_and_boarding(game):
+    start_run(game)
+    game.cmd("dev", op="enemy", ship="REBEL_SKINNY")
+    game.cmd("dev", op="reactor", level=12)
+    game.cmd("dev", op="system", system=9, level=1)
+    game.wait(0.2)
+    # Power the teleporter and place two crew inside the teleporter room.
+    game.go("system:9")
+    game.tap("cross", settle=2)
+    tp_room = next(s["room"] for s in game.state()["systems"] if s["id"] == 9)
+    # Pick a room on our ship that has room for two crew (teleporter is 2-tile on Kestrel).
+    game.cmd("dev", op="crew", species="mantis", name="BoardA", room=tp_room)
+    game.cmd("dev", op="crew", species="mantis", name="BoardB", room=tp_room)
+    game.wait(0.1)
+    # Multi-crew room cycling: all -> first -> second -> all.
+    game.go(f"room:{tp_room}")
+    game.tap("cross", settle=2)
+    sel = [c["name"] for c in game.state()["crew"] if c["selected"]]
+    check(sel == ["BoardA", "BoardB"], f"first Cross picked {sel}")
+    check("Cycle crew" in game.controller()["prompts"], game.controller()["prompts"])
+    game.tap("cross", settle=2)
+    sel = [c["name"] for c in game.state()["crew"] if c["selected"]]
+    check(sel == ["BoardA"], f"second Cross picked {sel}")
+    game.tap("cross", settle=2)
+    sel = [c["name"] for c in game.state()["crew"] if c["selected"]]
+    check(sel == ["BoardB"], f"third Cross picked {sel}")
+    game.tap("cross", settle=2)
+    sel = [c["name"] for c in game.state()["crew"] if c["selected"]]
+    check(sel == ["BoardA", "BoardB"], f"fourth Cross picked {sel}")
+    # Beam both boarders into a 2-tile enemy room (where room centre sits between tiles).
+    enemy_rooms = [i for i in game.navigation()["items"] if i["id"].startswith("enemy:")]
+    two_tile = next((i["id"] for i in enemy_rooms if i["rect"][2] >= 70 or i["rect"][3] >= 70),
+                    enemy_rooms[0]["id"])
+    other_enemy = next(i["id"] for i in enemy_rooms if i["id"] != two_tile)
+    game.go("teleport:send")
+    game.tap("cross", settle=2)
+    game.go(two_tile)
+    game.tap("cross", settle=2)
+    # Unpause briefly so teleport completes and boarders stand on the enemy ship.
+    if game.state()["user_pause"]:
+        game.tap("triangle", settle=2)
+    game.cmd("step", ticks=40)
+    if not game.state()["user_pause"]:
+        game.tap("triangle", settle=2)
+    game.wait(0.1)
+    # Deselect with Select + Circle, then select the boarders by pressing Cross on their enemy room.
+    game.hold(["select"], frames=1)
+    game.hold(["select", "circle"], frames=2)
+    game.release(["select", "circle"], frames=2)
+    check(not any(c["selected"] for c in game.state()["crew"]), "deselect failed")
+    game.go(two_tile)
+    check("Select crew" in game.controller()["prompts"],
+          f"boarders not detected in {two_tile}: {game.controller()['prompts']}")
+    game.tap("cross", settle=2)
+    sel = [c["name"] for c in game.state()["crew"] if c["selected"]]
+    check(sel == ["BoardA", "BoardB"], f"enemy room Cross picked {sel}")
+    # Cycle individual boarders inside the enemy room.
+    game.tap("cross", settle=2)
+    sel = [c["name"] for c in game.state()["crew"] if c["selected"]]
+    check(sel == ["BoardA"], f"enemy room second Cross picked {sel}")
+    game.tap("cross", settle=2)
+    sel = [c["name"] for c in game.state()["crew"] if c["selected"]]
+    check(sel == ["BoardB"], f"enemy room third Cross picked {sel}")
+    # Focus another enemy room: both prompts show Move crew, and Cross moves the selected boarder.
+    game.go(other_enemy)
+    prompts = game.controller()["prompts"]
+    check(prompts.count("Move crew") >= 2, f"enemy move prompts {prompts}")
+    game.tap("cross", settle=2)
+    board_b = next(c for c in game.state()["crew"] if c["name"] == "BoardB")
+    check(board_b["selected"], "Cross on empty enemy room cleared boarder selection")
+    # Step briefly so BoardB walks into the target enemy room, then verify Cross selects BoardB there.
+    if game.state()["user_pause"]:
+        game.tap("triangle", settle=2)
+    game.cmd("step", ticks=180)
+    if not game.state()["user_pause"]:
+        game.tap("triangle", settle=2)
+    game.hold(["select"], frames=1)
+    game.hold(["select", "circle"], frames=2)
+    game.release(["select", "circle"], frames=2)
+    game.go(other_enemy)
+    game.tap("cross", settle=2)
+    sel = [c["name"] for c in game.state()["crew"] if c["selected"]]
+    check(sel == ["BoardB"], f"BoardB did not move into {other_enemy}; room Cross picked {sel}")
+
+
 def test_options_inside_a_run(game):
     start_run(game)
     game.tap("start", settle=2)
@@ -753,6 +879,7 @@ FIXTURES = {
     "sector_choice": "hangar",
     "store_confirmation_and_crew_dismiss": "hangar",
     "options_inside_a_run": "hangar",
+    "crew_multi_room_and_boarding": "hangar",
     "map_jump": "hangar",
 }
 

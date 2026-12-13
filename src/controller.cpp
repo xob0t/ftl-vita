@@ -380,6 +380,8 @@ std::vector<PadAction> Controller::update(const PadInput& input,
             actions.push_back(PadAction::at(PadAction::Type::CancelPointer, 0, 0));
         }
         confirmHeld_ = carrying_ = carryPending_ = false;
+        lHeld_ = -1;
+        lAllFired_ = false;
         previous_ = {};
         help_ = false;
         selectHeld_ = -1;
@@ -502,6 +504,18 @@ std::vector<PadAction> Controller::update(const PadInput& input,
 
     const int focusIndex = focusVisible_ ? find(screen, focus_) : -1;
     const NavItem* item = focusIndex >= 0 ? &screen.items[std::size_t(focusIndex)] : nullptr;
+    const auto jumpFocus = [&](const std::string& id) {
+        const int idx = find(screen, id);
+        if (idx >= 0) {
+            device_ = Device::Pad;
+            focus_ = id;
+            focusRect_ = screen.items[std::size_t(idx)].rect;
+            focusVisible_ = true;
+            cursorActive_ = false;
+            hasFocusItem_ = true;
+            moveTo(screen.items[std::size_t(idx)].centre(), actions);
+        }
+    };
 
     // Cross.
     if (pressed(PadButton::Confirm)) {
@@ -521,6 +535,12 @@ std::vector<PadAction> Controller::update(const PadInput& input,
                 }
             } else if (item && item->has(NavItem::NoConfirm)) {
                 // Sliders and key bindings: left and right do the work.
+            } else if (item && !item->confirmTarget.empty()) {
+                actions.push_back(PadAction::named(
+                    PadAction::Type::Semantic, item->confirmTarget, shift ? "shift" : "click"));
+                if (!shift && !item->focusAfterConfirm.empty()) {
+                    jumpFocus(item->focusAfterConfirm);
+                }
             } else {
                 SDL_FPoint point{x_, y_};
                 if (item) {
@@ -530,8 +550,10 @@ std::vector<PadAction> Controller::update(const PadInput& input,
                 actions.push_back(
                     PadAction::at(PadAction::Type::LeftDown, point.x, point.y, shift));
                 confirmHeld_ = true;
+                pressShift_ = shift;
                 pressScreen_ = screenKey_;
                 pressItem_ = item ? item->id : std::string{};
+                pressFocusAfter_ = item ? item->focusAfterConfirm : std::string{};
                 carryPending_ = item && item->has(NavItem::Draggable);
             }
         }
@@ -556,12 +578,19 @@ std::vector<PadAction> Controller::update(const PadInput& input,
                     moveTo(point, actions);
                 }
                 actions.push_back(PadAction::at(PadAction::Type::LeftUp, point.x, point.y));
+                if (!pressShift_ && !pressFocusAfter_.empty()) {
+                    jumpFocus(pressFocusAfter_);
+                }
             }
+            pressFocusAfter_.clear();
         }
     }
 
     // Circle: put back, abort a held press, right click in flight, else back.
-    if (pressed(PadButton::Cancel) && !chord(PadButton::Cancel)) {
+    if (screen.flight && chord(PadButton::Cancel)) {
+        device_ = Device::Pad;
+        actions.push_back(PadAction::named(PadAction::Type::Semantic, "pad_crew_clear", "click"));
+    } else if (pressed(PadButton::Cancel) && !chord(PadButton::Cancel)) {
         device_ = Device::Pad;
         if (carrying_) {
             carrying_ = false;
@@ -569,6 +598,7 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         } else if (confirmHeld_) {
             confirmHeld_ = false;
             carryPending_ = false;
+            pressFocusAfter_.clear();
             actions.push_back(PadAction::at(PadAction::Type::CancelPointer, 0, 0));
         } else if (screen.passive) {
             back(screen, actions);
@@ -617,8 +647,25 @@ std::vector<PadAction> Controller::update(const PadInput& input,
         }
         if (chord(PadButton::L)) {
             hotkey("autofire");
+            lHeld_ = -1;
+            lAllFired_ = true;
         } else if (pressed(PadButton::L)) {
-            hotkey("crew_all");
+            actions.push_back(
+                PadAction::named(PadAction::Type::Semantic, "pad_crew_cycle", "click"));
+            if (!screen.nextCrewFocus.empty()) {
+                jumpFocus(screen.nextCrewFocus);
+            }
+            lHeld_ = 0;
+            lAllFired_ = false;
+        } else if (input.held(PadButton::L) && !select && !lAllFired_ && lHeld_ >= 0) {
+            lHeld_ += seconds;
+            if (lHeld_ >= 0.28) {
+                hotkey("crew_all");
+                lAllFired_ = true;
+            }
+        } else if (!input.held(PadButton::L)) {
+            lHeld_ = -1;
+            lAllFired_ = false;
         }
         if (chord(PadButton::R)) {
             hotkey("activate_cloak");
@@ -642,6 +689,8 @@ std::vector<PadAction> Controller::update(const PadInput& input,
             hotkey("activate_cloak");
         }
     } else {
+        lHeld_ = -1;
+        lAllFired_ = false;
         if (pressed(PadButton::L) && !select && !screen.tabPrevious.empty()) {
             actions.push_back(
                 PadAction::named(PadAction::Type::Semantic, screen.tabPrevious, "click"));
@@ -887,20 +936,21 @@ void Controller::draw(Renderer& renderer) const {
     if (flight_) {
         rows = {{"Left stick", "Move between rooms, crew and controls"},
                 {"Right stick", "Free cursor for fine aim (beams, doors)"},
-                {name(PadButton::Confirm), "Select / target / power up (hold to drag)"},
+                {name(PadButton::Confirm), "Select/cycle crew / move / target / power up"},
                 {name(PadButton::Cancel), "Move crew here / power down / disarm"},
                 {"D-pad up, right, down, left", "Weapons 1, 2, 3, 4"},
                 {name(PadButton::North), "Pause"},
                 {name(PadButton::West), "Star map"},
-                {name(PadButton::L) + " / " + name(PadButton::R),
-                 "Select all crew / ship upgrades"},
+                {name(PadButton::L) + " (tap / hold)  " + name(PadButton::R),
+                 "Cycle or all crew / ship upgrades"},
                 {name(PadButton::Start), "Menu"},
                 {select + " + " + name(PadButton::L) + " / " + name(PadButton::R),
                  "Autofire / cloak"},
                 {select + " + D-pad", "Drones 1-3 / return to stations"},
                 {select + " + " + name(PadButton::West) + " / " + name(PadButton::North),
                  "Battery / save stations"},
-                {select + " + " + name(PadButton::Confirm), "Add to selection (shift-click)"},
+                {select + " + " + name(PadButton::Confirm) + " / " + name(PadButton::Cancel),
+                 "Shift-select / deselect crew"},
                 {select + " + " + name(PadButton::Start), "Performance overlay"}};
     } else {
         rows = {{"D-pad / left stick", "Move between items"},

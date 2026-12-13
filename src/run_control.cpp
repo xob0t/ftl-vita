@@ -3235,6 +3235,124 @@ void Run::semantic(const std::string& target, const std::string& action) {
         stations(false);
         return;
     }
+    if (target == "pad_crew_clear" && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        for (auto& c : crew_) {
+            c.selected = false;
+        }
+        return;
+    }
+    if (target == "pad_crew_cycle" && action == "click") {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        std::vector<std::size_t> selectable;
+        for (const auto idx : crewRoster()) {
+            const auto& c = crew_[idx];
+            if (c.health > 0 && !c.dead && !c.dying && !c.controlled) {
+                selectable.push_back(idx);
+            }
+        }
+        if (selectable.empty()) {
+            return;
+        }
+        int selectedPos = -1;
+        int selectedCount = 0;
+        for (std::size_t i = 0; i < selectable.size(); ++i) {
+            if (crew_[selectable[i]].selected) {
+                selectedPos = int(i);
+                ++selectedCount;
+            }
+        }
+        const std::size_t pick =
+            selectedCount == 1 ? selectable[(std::size_t(selectedPos) + 1) % selectable.size()]
+                               : selectable.front();
+        for (auto& c : crew_) {
+            c.selected = false;
+        }
+        crew_[pick].selected = true;
+        return;
+    }
+    if ((target.starts_with("pad_room:") || target.starts_with("pad_enemy_room:")) &&
+        (action == "click" || action == "shift")) {
+        if (!panel_.empty() || event_ || mapOpen_ || jumpTicks_ > 0 || defeated_) {
+            return;
+        }
+        const bool enemyShip = target.starts_with("pad_enemy_room:");
+        if (enemyShip && !enemy_.present) {
+            return;
+        }
+        const int roomId = std::stoi(target.substr(enemyShip ? 15 : 9));
+        const bool shift = action == "shift";
+        std::vector<std::size_t> inRoom;
+        for (const auto idx : crewRoster()) {
+            const auto& c = crew_[idx];
+            if (c.health <= 0 || c.dead || c.dying || c.controlled) {
+                continue;
+            }
+            if (enemyShip) {
+                if (c.intruder && c.boardPositionValid && c.boardRoom == roomId) {
+                    inRoom.push_back(idx);
+                }
+            } else {
+                if (!c.intruder && c.room == roomId) {
+                    inRoom.push_back(idx);
+                }
+            }
+        }
+        if (shift) {
+            if (!inRoom.empty()) {
+                const bool allInRoomSelected = std::ranges::all_of(
+                    inRoom, [&](std::size_t idx) { return crew_[idx].selected; });
+                for (const auto idx : inRoom) {
+                    crew_[idx].selected = !allInRoomSelected;
+                }
+            }
+            return;
+        }
+        if (!inRoom.empty()) {
+            std::vector<std::size_t> currentlySelected;
+            for (const auto idx : crewRoster()) {
+                const auto& c = crew_[idx];
+                if (c.selected && c.health > 0 && !c.dead && !c.dying && !c.controlled) {
+                    currentlySelected.push_back(idx);
+                }
+            }
+            for (auto& c : crew_) {
+                c.selected = false;
+            }
+            if (inRoom.size() == 1) {
+                crew_[inRoom.front()].selected = true;
+            } else if (currentlySelected == inRoom) {
+                // Already had all crew in this room selected: step to the first individual.
+                crew_[inRoom.front()].selected = true;
+            } else if (currentlySelected.size() == 1) {
+                const auto it = std::ranges::find(inRoom, currentlySelected.front());
+                if (it != inRoom.end() && std::next(it) != inRoom.end()) {
+                    crew_[*std::next(it)].selected = true;
+                } else {
+                    for (const auto idx : inRoom) {
+                        crew_[idx].selected = true;
+                    }
+                }
+            } else {
+                for (const auto idx : inRoom) {
+                    crew_[idx].selected = true;
+                }
+            }
+            return;
+        }
+        // Empty room: if friendly crew on this ship are already selected, move them here.
+        for (auto& c : crew_) {
+            if (c.selected && c.health > 0 && !c.dead && !c.dying && !c.controlled &&
+                c.intruder == enemyShip) {
+                order(c, roomId, -1, enemyShip);
+            }
+        }
+        return;
+    }
     throw std::runtime_error("target_not_available");
 }
 
